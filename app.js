@@ -11,8 +11,8 @@ if (/TEMPEL|GANTI/.test(SUPABASE_URL + SUPABASE_ANON_KEY)) {
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ================= Konstanta =================
-const CAT_OUT = ['Belanja Bulanan', 'Listrik & Air', 'Transportasi', 'Makan', 'Pulsa & Internet', 'Kesehatan', 'Pendidikan', 'Hiburan', 'Cicilan', 'Lainnya'];
-const CAT_IN = ['Gaji', 'Pemasukan Lain'];
+const CAT_OUT = ['Belanja Bulanan', 'Listrik & Air', 'Transportasi', 'Makan', 'Pulsa & Internet', 'Kesehatan', 'Pendidikan', 'Hiburan', 'Cicilan', 'Pinjaman ke Orang', 'Lainnya'];
+const CAT_IN = ['Gaji', 'Pinjaman Kembali', 'Pemasukan Lain'];
 const KIND = { bank: 'Bank', cash: 'Dompet Tunai', wallet: 'E-Wallet', savings: 'Tabungan' };
 const KIND_IC = { bank: 'bank', cash: 'cash', wallet: 'wallet', savings: 'heart' };
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -31,6 +31,8 @@ const CAT = {
   'Pendidikan': ['book', '#4f46e5', '#e3e4ff'],
   'Hiburan': ['film', '#c026d3', '#f8e0fb'],
   'Cicilan': ['card', '#475569', '#e6ebf2'],
+  'Pinjaman ke Orang': ['users', '#0891b2', '#d9f3f9'],
+  'Pinjaman Kembali': ['users', '#16a34a', '#dcf5e4'],
   'Lainnya': ['tag', '#475569', '#e6ebf2'],
   'Tarik tunai': ['cash', '#475569', '#e6ebf2'],
 };
@@ -40,8 +42,14 @@ const CAT_DARK_FG = {
 };
 const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
 const isDark = () => document.documentElement.dataset.theme === 'dark';
+const CUSTOM_FG = ['#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#ca8a04', '#0891b2', '#db2777', '#4f46e5', '#c026d3'];
+const customCat = (c) => {
+  let h = 0; for (const ch of String(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const fg = CUSTOM_FG[h % CUSTOM_FG.length];
+  return ['tag', fg, rgba(fg, 0.14)];
+};
 const catStyle = (c) => {
-  const [i, fg, bg] = CAT[c] || CAT['Lainnya'];
+  const [i, fg, bg] = CAT[c] || (c && c !== 'Lainnya' ? customCat(c) : CAT['Lainnya']);
   if (!isDark()) return [i, fg, bg];
   const f = CAT_DARK_FG[fg] || fg;
   return [i, f, rgba(f, 0.18)];
@@ -147,6 +155,10 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const rp = (n) => (Number(n) < 0 ? '- ' : '') + 'Rp ' + Math.abs(Math.round(Number(n) || 0)).toLocaleString('id-ID');
 const money = (n) => (S.hide ? 'Rp ••••••' : rp(n));
+// pembulatan tampilan saldo (data asli tidak diubah); disimpan per perangkat
+const ROUND_KEY = 'hm_round';
+const getRound = () => { try { const r = parseInt(localStorage.getItem(ROUND_KEY), 10); return [1000, 10000, 100000].includes(r) ? r : 1; } catch { return 1; } };
+const bmoney = (n) => { const r = getRound(); return money(r > 1 ? Math.round(n / r) * r : n); };
 const today = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
 const fmtDate = (d) => { const [y, m, dd] = d.split('-'); return `${Number(dd)} ${BULAN[m - 1]} ${y}`; };
 const sumOf = (arr) => arr.reduce((s, t) => s + Number(t.amount), 0);
@@ -174,8 +186,17 @@ function guess(text) {
   const hit = S.rules.filter((r) => wordHit(t, r.keyword)).sort((a, b) => b.keyword.length - a.keyword.length)[0];
   return hit ? hit.category : 'Lainnya';
 }
+// kategori bawaan + kategori buatan keluarga (disisipkan sebelum 'Lainnya' / 'Pemasukan Lain')
+function catList(type) {
+  const base = type === 'income' ? CAT_IN : CAT_OUT, last = base[base.length - 1];
+  const mine = (S.cats || []).filter((c) => c.kind === (type === 'income' ? 'income' : 'expense')).map((c) => c.name);
+  return [...base.slice(0, -1), ...mine.filter((n) => !base.includes(n)), last];
+}
 function catOptions(type, selected) {
-  return (type === 'income' ? CAT_IN : CAT_OUT).map((c) => `<option ${c === selected ? 'selected' : ''}>${c}</option>`).join('');
+  const list = catList(type);
+  if (selected && !list.includes(selected)) list.splice(list.length - 1, 0, selected);
+  return list.map((c) => `<option ${c === selected ? 'selected' : ''}>${esc(c)}</option>`).join('')
+    + (S.catsOk ? '<option value="__new">＋ Tambah kategori baru…</option>' : '');
 }
 // siapa pemilik rekening: Keluarga / Pribadi / nama pasangan
 const ownerTag = (a) => (isFamilyAcc(a) ? 'Keluarga' : isMine(a) ? 'Pribadi' : memberName(a.owner_id));
@@ -253,17 +274,20 @@ async function route(session) {
 }
 
 async function refresh() {
-  const [a, t, r, m, f, b] = await Promise.all([
+  const [a, t, r, m, f, b, cg] = await Promise.all([
     sb.from('accounts').select('*').order('created_at'),
     sb.from('transactions').select('*').order('txn_date', { ascending: false }).order('created_at', { ascending: false }),
     sb.from('rules').select('*'),
     sb.from('profiles').select('*'),
     sb.from('families').select('*').eq('id', famId()).single(),
     sb.from('budgets').select('*'),
+    sb.from('categories').select('*').order('created_at'),
   ]);
   const err = [a, t, r, m, f].find((x) => x.error);
   if (err) return toast(err.error.message);
   S.budgetsOk = !b.error;
+  S.catsOk = !cg.error;
+  S.cats = cg.data || [];
   Object.assign(S, { accounts: a.data, txns: t.data, rules: r.data, members: m.data, family: f.data, budgets: b.data || [] });
   S.sel.clear();
   render();
@@ -349,12 +373,12 @@ function summary() {
     <div class="sum-d">
       <div class="card sc"><span class="circ in-c">${ic('arrowDown')}</span><div><small>Total Pemasukan</small><b>${rp(st.income)}</b></div></div>
       <div class="card sc"><span class="circ out-c">${ic('arrowUp')}</span><div><small>Total Pengeluaran</small><b>${rp(st.expense)}</b></div></div>
-      <div class="card sc hero-c"><span class="circ white-c">${ic('home')}</span><div><small>${label}</small><b class="blue">${money(total)}</b></div></div>
+      <div class="card sc hero-c"><span class="circ white-c">${ic('home')}</span><div><small>${label}</small><b class="blue">${bmoney(total)}</b></div></div>
     </div>
     <div class="sum-m">
       <div class="hero">
         <small>${label}<button class="eye" data-eye aria-label="Tampilkan atau sembunyikan saldo">${ic(S.hide ? 'eyeOff' : 'eye')}</button></small>
-        <b>${money(total)}</b>
+        <b>${bmoney(total)}</b>
         <span class="hero-ic">${ic('home')}</span>
       </div>
       <div class="mini">
@@ -386,7 +410,7 @@ function accRow(a, bal) {
   return `<div class="acc-row">
     <span class="mi-ic ic-blue">${ic(KIND_IC[a.kind])}</span>
     <div><b>${esc(a.name)}</b><small>${KIND[a.kind]} · ${a.owner_id ? esc(memberName(a.owner_id)) : 'Keluarga'}</small></div>
-    <span class="bal">${money(bal[a.id] || 0)}</span>
+    <span class="bal">${bmoney(bal[a.id] || 0)}</span>
   </div>`;
 }
 
@@ -439,7 +463,7 @@ const opts = (arr, sel) => arr.map(([v, l]) => `<option value="${esc(v)}" ${v ==
 
 function renderTransaksi() {
   const f = S.f;
-  const cats = [['', 'Kategori'], ...[...CAT_OUT, ...CAT_IN, 'Tarik tunai'].map((c) => [c, c])];
+  const cats = [['', 'Kategori'], ...[...catList('expense'), ...catList('income'), 'Tarik tunai'].map((c) => [c, c])];
   const accs = [['', 'Rekening'], ...S.accounts.filter((a) => isMine(a) || isFamilyAcc(a)).map((a) => [a.id, `${a.name} · ${ownerTag(a)}`])];
   $('#page').innerHTML = `<div class="page">
     ${head('Transaksi', 'sliders', true)}
@@ -592,7 +616,7 @@ function renderRekening() {
       <div class="card acc-card">
         <div class="top2"><span class="mi-ic ic-blue">${ic(KIND_IC[a.kind])}</span>
           <div><b>${esc(a.name)}</b><br><small class="muted">${KIND[a.kind]} · ${a.owner_id ? esc(memberName(a.owner_id)) : 'Keluarga'}</small></div></div>
-        <b class="big">${money(bal[a.id] || 0)}</b>
+        <b class="big">${bmoney(bal[a.id] || 0)}</b>
         <button type="button" class="btn-ghost small" data-bal="${a.id}">Sesuaikan saldo</button>
       </div>`).join('') || '<p class="muted">Belum ada rekening.</p>'}
     </div>
@@ -701,6 +725,8 @@ function renderPengaturan() {
       <button type="button" class="set-link" data-view="rekening"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Rekening &amp; Tabungan</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-view="anggaran"><span class="mi-ic ic-blue">${ic('pie')}</span><span class="sl-t"><b>Anggaran</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="theme"><span class="mi-ic ic-blue">${ic('moon')}</span><span class="sl-t"><b>Tampilan</b></span><span class="sl-v">${{ auto: 'Otomatis', light: 'Terang', dark: 'Gelap' }[getMode()]}</span>${ic('chevR')}</button>
+      <button type="button" class="set-link" data-pick="round"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Pembulatan saldo</b></span><span class="sl-v">${{ 1: 'Tepat', 1000: 'Ribuan', 10000: 'Puluhan ribu', 100000: 'Ratusan ribu' }[getRound()]}</span>${ic('chevR')}</button>
+      <button type="button" class="set-link" data-pick="zoom"><span class="mi-ic ic-blue">${ic('sliders')}</span><span class="sl-t"><b>Ukuran tampilan</b></span><span class="sl-v">${getZoom()}%</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="backup"><span class="mi-ic ic-blue">${ic('download')}</span><span class="sl-t"><b>Cadangan</b></span>${ic('chevR')}</button>
     </div>
 
@@ -884,12 +910,31 @@ window.addEventListener('popstate', (e) => {
 });
 try { history.replaceState({ view: S.view }, ''); } catch {}
 
+const ZOOM_KEY = 'hm_zoom';
+const getZoom = () => { try { const z = parseInt(localStorage.getItem(ZOOM_KEY), 10); return z >= 40 && z <= 150 ? z : 100; } catch { return 100; } };
+function setZoom(z) {
+  try { localStorage.setItem(ZOOM_KEY, String(z)); } catch {}
+  document.documentElement.style.zoom = z / 100;
+  toast('Ukuran tampilan ' + z + '%');
+  if (S.user) render();
+}
+
+function setRound(r) {
+  try { localStorage.setItem(ROUND_KEY, String(r)); } catch {}
+  toast(r > 1 ? 'Saldo dibulatkan ke terdekat' : 'Saldo ditampilkan tepat');
+  render();
+}
+
 function openPick(kind) {
   const cur = getMode();
   const opts = kind === 'theme'
     ? [['auto', 'Otomatis', 'Ikuti pengaturan HP'], ['light', 'Terang', ''], ['dark', 'Gelap', '']].map(([v, l, d]) => ({ k: 'theme:' + v, l, d, on: cur === v }))
+    : kind === 'round'
+    ? [[1, 'Tepat', 'Rp 8.188.405'], [1000, 'Ribuan', 'Rp 8.188.000'], [10000, 'Puluhan ribu', 'Rp 8.190.000'], [100000, 'Ratusan ribu', 'Rp 8.200.000']].map(([v, l, d]) => ({ k: 'round:' + v, l, d: 'Contoh: ' + d, on: getRound() === v }))
+    : kind === 'zoom'
+    ? [50, 75, 90, 100, 110, 125].map((z) => ({ k: 'zoom:' + z, l: z + '%', d: z === 100 ? 'Standar' : z < 100 ? 'Lebih kecil, muat lebih banyak' : 'Lebih besar', on: getZoom() === z }))
     : [{ k: 'backup:csv', l: 'Excel', d: 'Daftar transaksi, bisa dibuka di Excel' }, { k: 'backup:json', l: 'Arsip lengkap', d: 'Semua data, untuk disimpan sebagai cadangan' }];
-  $('#pick-title').textContent = kind === 'theme' ? 'Tampilan' : 'Cadangan data';
+  $('#pick-title').textContent = kind === 'theme' ? 'Tampilan' : kind === 'zoom' ? 'Ukuran tampilan' : kind === 'round' ? 'Pembulatan saldo' : 'Cadangan data';
   $('#pick-list').innerHTML = opts.map((o) => `<button type="button" class="pick-opt${o.on ? ' on' : ''}" data-pick-do="${o.k}"><span><b>${o.l}</b>${o.d ? `<small>${o.d}</small>` : ''}</span>${o.on ? ic('check') : ''}</button>`).join('');
   $('#dlg-pick').showModal();
 }
@@ -914,6 +959,25 @@ async function saveBal(f) {
   $('#dlg-bal').close();
   toast('Saldo disesuaikan');
   await refresh();
+}
+
+async function saveCat(f) {
+  const name = f.name.value.trim().replace(/\s+/g, ' ').slice(0, 30);
+  const tg = S.catTarget; if (!name || !tg) return;
+  const all = [...catList('expense'), ...catList('income'), 'Tarik tunai'];
+  let final = all.find((c) => c.toLowerCase() === name.toLowerCase());
+  if (!final) {
+    const { error } = await sb.from('categories').insert({ family_id: famId(), name, kind: tg.kind });
+    if (error) return toast(error.message);
+    S.cats = [...(S.cats || []), { name, kind: tg.kind }];
+    final = name;
+  }
+  $('#dlg-cat').close();
+  const sel = tg.sel;
+  sel.innerHTML = catOptions(tg.kind, final);
+  sel.value = final; sel.dataset.last = final;
+  if (sel.form.id === 'form-add') sel.dataset.manual = '1';
+  toast('Kategori ditambahkan');
 }
 
 async function saveAccount(f) {
@@ -1110,7 +1174,7 @@ document.addEventListener('click', async (e) => {
   if (po) {
     const [k, v] = po.dataset.pickDo.split(':');
     $('#dlg-pick').close();
-    return k === 'theme' ? setMode(v) : exportData(v);
+    return k === 'theme' ? setMode(v) : k === 'zoom' ? setZoom(Number(v)) : k === 'round' ? setRound(Number(v)) : exportData(v);
   }
   const tm = t.closest('[data-theme-mode]');
   if (tm) return setMode(tm.dataset.themeMode);
@@ -1122,6 +1186,22 @@ document.addEventListener('click', async (e) => {
     const { error } = await sb.auth.signUp({ email: f.email.value, password: f.password.value });
     toast(error ? error.message : 'Akun dibuat. Silakan tekan Masuk.');
   }
+});
+
+// pilihan "＋ Tambah kategori baru…" di semua kotak kategori
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!(t.tagName === 'SELECT' && t.name === 'category')) return;
+  if (t.value !== '__new') { t.dataset.last = t.value; return; }
+  t.value = t.dataset.last || 'Lainnya';
+  const f = t.form;
+  const kind = f.id === 'form-add' ? ((f.dataset.type || 'expense') === 'income' ? 'income' : 'expense')
+    : f.id === 'form-edit' ? ((S.txns.find((x) => x.id === f.txnId.value) || {}).type === 'income' ? 'income' : 'expense') : 'expense';
+  S.catTarget = { sel: t, kind };
+  const fc = $('#form-cat'); fc.reset();
+  $('#cat-kind').textContent = kind === 'income' ? 'Kategori pemasukan baru' : 'Kategori pengeluaran baru';
+  $('#dlg-cat').showModal();
+  setTimeout(() => fc.name.focus(), 50);
 });
 
 document.addEventListener('change', (e) => {
@@ -1155,6 +1235,7 @@ document.addEventListener('submit', async (e) => {
   else if (id === 'form-edit') await saveEdit(f);
   else if (id === 'form-account') await saveAccount(f);
   else if (id === 'form-bal') await saveBal(f);
+  else if (id === 'form-cat') await saveCat(f);
   else if (id === 'form-budget') await saveBudget(f);
 });
 
@@ -1176,10 +1257,10 @@ document.addEventListener('input', (e) => {
     const type = f.dataset.type || 'expense';
     if (type === 'income') {
       const g = guess(t.value);
-      f.category.value = CAT_IN.includes(g) ? g : 'Pemasukan Lain';
+      f.category.value = catList('income').includes(g) ? g : 'Pemasukan Lain';
     } else {
       const g = guess(t.value);
-      f.category.value = CAT_OUT.includes(g) ? g : 'Lainnya';
+      f.category.value = catList('expense').includes(g) ? g : 'Lainnya';
     }
   }
 });
