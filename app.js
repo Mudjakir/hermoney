@@ -123,7 +123,7 @@ const loadHide = () => { try { return localStorage.getItem('hm_hide') === '1'; }
 const S = {
   user: null, profile: null, family: null,
   accounts: [], txns: [], rules: [], members: [], budgets: [], budgetsOk: true,
-  scope: 'family', view: 'dashboard', month: nowKey(), page: 1,
+  scope: 'family', view: (['dashboard', 'transaksi', 'laporan', 'anggaran', 'rekening', 'pengaturan'].includes((location.hash || '').slice(1)) ? location.hash.slice(1) : 'dashboard'), month: nowKey(), page: 1,
   sel: new Set(), pageOwnIds: [],
   f: { q: '', range: 'month', cat: '', acc: '', kind: '' },
   hide: loadHide(),
@@ -254,7 +254,9 @@ function txView(t) {
   const sign = pend || wallet ? '' : isIn ? '+ ' : '- ';
   return { pend, wallet, isIn, cat, title, cls, amount: sign + rp(t.amount) };
 }
-const labelChip = (t, v) => v.pend
+const labelChip = (t, v) => t._queued
+  ? '<span class="chip pend">Menunggu sinkron</span>'
+  : v.pend
   ? '<span class="chip pend">Perlu dicatat</span>'
   : t.visibility === 'shared' ? '<span class="chip fam">Keluarga</span>' : '<span class="chip pri">Pribadi</span>';
 const catChip = (c) => {
@@ -263,10 +265,65 @@ const catChip = (c) => {
 };
 
 // ================= Login & data =================
+// ================= Mode offline =================
+const SNAP_KEY = 'hm_snap', QUEUE_KEY = 'hm_queue';
+const isNetErr = (e) => !navigator.onLine || /failed to fetch|networkerror|network request|load failed|fetch/i.test((e && (e.message || e)) || '');
+const newId = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); }));
+const getQueue = () => lsGet(QUEUE_KEY, []);
+function saveSnap() {
+  if (!S.profile || S.offline) return;
+  lsSet(SNAP_KEY, { uid: S.user.id, email: S.user.email, at: Date.now(), profile: S.profile, accounts: S.accounts,
+    txns: S.txns.filter((t) => !t._queued), rules: S.rules, members: S.members, family: S.family, budgets: S.budgets,
+    cats: S.cats, budgetsOk: S.budgetsOk, catsOk: S.catsOk });
+}
+function loadSnap() { const s = lsGet(SNAP_KEY, null); return s && s.uid && s.profile ? s : null; }
+function applyQueued() {
+  // transaksi yang dicatat saat offline tampil dulu di layar
+  const q = getQueue().filter((x) => x.row.owner_id === (S.user && S.user.id));
+  S.txns = [...q.map((x) => ({ ...x.row, _queued: true, created_at: new Date(x.at).toISOString() })), ...S.txns.filter((t) => !t._queued)];
+}
+function bootOffline(snap) {
+  S.user = { id: snap.uid, email: snap.email };
+  Object.assign(S, { profile: snap.profile, accounts: snap.accounts, txns: snap.txns, rules: snap.rules, members: snap.members,
+    family: snap.family, budgets: snap.budgets, cats: snap.cats || [], budgetsOk: snap.budgetsOk, catsOk: snap.catsOk, offline: true });
+  applyQueued();
+  show('auth', 0); show('onboard', 0); show('app', 1);
+  S.sel.clear();
+  render();
+}
+async function flushQueue() {
+  const q = getQueue();
+  if (!q.length || !navigator.onLine) return 0;
+  const left = []; let ok = 0;
+  for (const it of q) {
+    const { error } = await sb.from('transactions').upsert(it.row, { onConflict: 'id', ignoreDuplicates: true });
+    if (error) { left.push(it); console.warn('antrean gagal', error.message); } else ok++;
+  }
+  lsSet(QUEUE_KEY, left);
+  if (ok) toast(ok + ' transaksi offline sudah tersinkron');
+  return ok;
+}
+window.addEventListener('offline', () => { if (S.profile) { S.offline = true; render(); } });
+window.addEventListener('online', async () => { if (S.profile) { await flushQueue(); await refresh(); } });
+
 async function route(session) {
-  if (!session) { show('app', 0); show('onboard', 0); show('auth', 1); return; }
+  if (!session) {
+    const snap = !navigator.onLine && loadSnap();
+    if (snap) return bootOffline(snap);
+    show('app', 0); show('onboard', 0); show('auth', 1); return;
+  }
   S.user = session.user;
-  const { data } = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+  let data = null;
+  try {
+    const r = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+    if (r.error && isNetErr(r.error)) throw r.error;
+    data = r.data;
+  } catch (e) {
+    const snap = loadSnap();
+    if (snap && snap.uid === S.user.id) return bootOffline(snap);
+    return toast('Tidak ada koneksi internet');
+  }
   if (!data) { show('auth', 0); show('app', 0); show('onboard', 1); return; }
   S.profile = data;
   show('auth', 0); show('onboard', 0); show('app', 1);
@@ -284,12 +341,22 @@ async function refresh() {
     sb.from('categories').select('*').order('created_at'),
   ]);
   const err = [a, t, r, m, f].find((x) => x.error);
-  if (err) return toast(err.error.message);
+  if (err) {
+    if (isNetErr(err.error)) {
+      const snap = loadSnap();
+      if (snap && !S.accounts.length) return bootOffline(snap);
+      S.offline = true; render(); return;
+    }
+    return toast(err.error.message);
+  }
+  S.offline = false;
   S.budgetsOk = !b.error;
   S.catsOk = !cg.error;
   S.cats = cg.data || [];
   Object.assign(S, { accounts: a.data, txns: t.data, rules: r.data, members: m.data, family: f.data, budgets: b.data || [] });
   S.sel.clear();
+  saveSnap();
+  applyQueued();
   render();
 }
 
@@ -352,7 +419,11 @@ function render() {
   const bnRev = review.length
     ? `<div class="banner rv"><span class="bn-t"><span class="bn-ic">${ic('check')}</span><span>Ada ${review.length} transaksi dari email yang belum dikategorikan.</span></span><button class="pill bn-btn rv-btn" data-review="${review[0].id}">Kategorikan</button></div>`
     : '';
-  $('#banner').innerHTML = bnPend + bnRev;
+  const nq = getQueue().length;
+  const bnOff = S.offline
+    ? `<div class="banner off"><span class="bn-t"><span class="bn-ic">${ic('bolt')}</span><span>Mode offline${nq ? `: ${nq} transaksi menunggu sinkron` : '. Anda masih bisa mencatat transaksi'}.</span></span></div>`
+    : nq ? `<div class="banner off"><span class="bn-t"><span class="bn-ic">${ic('bolt')}</span><span>${nq} transaksi sedang disinkronkan…</span></span></div>` : '';
+  $('#banner').innerHTML = bnOff + bnPend + bnRev;
 
   ({
     dashboard: renderDashboard, transaksi: renderTransaksi, rekening: renderRekening,
@@ -387,6 +458,98 @@ function summary() {
       </div>
     </div>
   </div>`;
+}
+
+// ================= Pengingat & tips pintar =================
+const TIPS_EDU = [
+  'Aturan 50/30/20: 50% penghasilan untuk kebutuhan, 30% keinginan, 20% tabungan dan investasi.',
+  'Dana darurat idealnya 3–6 kali pengeluaran bulanan. Simpan di rekening terpisah supaya tidak terpakai.',
+  'Bayar diri sendiri dulu: sisihkan tabungan begitu uang masuk, bukan menunggu sisa di akhir bulan.',
+  'Mau beli barang yang bukan kebutuhan? Tunggu 24 jam. Kalau masih terasa perlu, baru beli.',
+  'Total cicilan sebaiknya tidak lebih dari 30% penghasilan bulanan.',
+  'Catat pengeluaran kecil juga. Kopi dan jajan harian kalau dijumlah sebulan sering lebih besar dari dugaan.',
+  'Bandingkan harga sebelum belanja bulanan, dan belanja dengan daftar supaya tidak tergoda barang tambahan.',
+  'Tentukan anggaran per kategori di awal bulan. Yang tidak ada batasnya, mudah melebar.',
+  'Bicarakan keuangan dengan pasangan secara rutin, misalnya 15 menit tiap awal bulan.',
+];
+const TIP_KEY = 'hm_tipx', CHECK_KEY = 'hm_lastcheck';
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+function smartTips() {
+  const out = [];
+  const cur = nowKey();
+  if (S.month !== cur) return out;                       // hanya untuk bulan berjalan
+  const day = today();
+  const [y, m] = cur.split('-').map(Number);
+  const dim = new Date(y, m, 0).getDate();
+  const left = Math.max(dim - Number(day.slice(8)), 0);
+  const list = scoped();
+  const shared = S.txns.filter((t) => t.visibility === 'shared');
+  const spentAll = Object.fromEntries(byCategory(list));
+
+  // 1. anggaran hampir / sudah lewat (anggaran dihitung dari transaksi keluarga)
+  const spentB = Object.fromEntries(byCategory(shared));
+  S.budgets.forEach((b) => {
+    const sp = spentB[b.category] || 0, amt = Number(b.amount), pct = Math.round((sp / amt) * 100);
+    if (pct >= 100) out.push({ id: 'b100-' + b.category, tone: 'bad', icon: 'bolt', view: 'anggaran',
+      t: `Anggaran ${b.category} terlampaui`, d: `Sudah ${rp(sp)}, lebih ${rp(sp - amt)} dari anggaran ${rp(amt)}.` });
+    else if (pct >= 80) out.push({ id: 'b80-' + b.category, tone: 'warn', icon: 'pie', view: 'anggaran',
+      t: `${b.category} sudah ${pct}% dari anggaran`, d: `Sisa ${rp(amt - sp)} untuk ${left} hari lagi. Rata-rata ${rp((amt - sp) / Math.max(left, 1))} per hari.` });
+  });
+
+  // 2. kategori besar tanpa anggaran (kelipatan Rp 1 juta)
+  const budgeted = new Set(S.budgets.map((b) => b.category));
+  Object.entries(spentAll).forEach(([c, v]) => {
+    if (budgeted.has(c) || v < 1000000) return;
+    const lvl = Math.floor(v / 1000000);
+    out.push({ id: `m${lvl}-` + c, tone: 'warn', icon: 'wallet', view: 'anggaran',
+      t: `Belanja ${c} sudah ${rp(lvl * 1000000)}+`, d: `Total bulan ini ${rp(v)}. Pasang anggaran supaya terkontrol.` });
+  });
+
+  // 3. naik dibanding bulan lalu
+  const prevKey = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+  const prev = Object.fromEntries(byCategory(list, prevKey));
+  Object.entries(spentAll).forEach(([c, v]) => {
+    const p = prev[c] || 0;
+    if (p >= 100000 && v >= 200000 && v > p * 1.3)
+      out.push({ id: 'up-' + c, tone: 'warn', icon: 'bolt', view: 'laporan',
+        t: `${c} naik ${Math.round((v / p - 1) * 100)}% dari bulan lalu`, d: `Bulan ini ${rp(v)}, bulan lalu ${rp(p)}.` });
+  });
+
+  // 4. hari ini
+  const td = list.filter((t) => t.txn_date === day && t.status === 'ok' && isSpend(t));
+  if (td.length >= 3 || sumOf(td) >= 300000)
+    out.push({ id: 'today', tone: 'info', icon: 'bell', view: 'transaksi',
+      t: `Hari ini ${td.length} pengeluaran`, d: `Total ${rp(sumOf(td))}. Masih sesuai rencana?` });
+
+  // 5. rasio tabungan
+  const st = monthStats(list);
+  if (st.income > 0 && Number(day.slice(8)) >= 10) {
+    const r = Math.round(((st.income - st.expense) / st.income) * 100);
+    if (r < 0) out.push({ id: 'save-neg', tone: 'bad', icon: 'bolt', view: 'laporan', t: 'Pengeluaran melebihi pemasukan', d: `Bulan ini pengeluaran ${rp(st.expense)} sudah di atas pemasukan ${rp(st.income)}.` });
+    else if (r < 10) out.push({ id: 'save-low', tone: 'warn', icon: 'heart', view: 'laporan', t: `Baru ${r}% pemasukan yang tersisa`, d: 'Targetkan menyisihkan sekitar 20% untuk tabungan.' });
+    else if (r >= 20) out.push({ id: 'save-ok', tone: 'good', icon: 'check', view: 'laporan', t: `Hebat, ${r}% pemasukan tersisa`, d: 'Sudah di atas target menabung 20%. Pertahankan!' });
+  }
+
+  // 6. belum ada anggaran
+  if (S.budgetsOk && !S.budgets.length && Object.keys(spentAll).length)
+    out.push({ id: 'nobudget', tone: 'info', icon: 'pie', view: 'anggaran', t: 'Belum ada anggaran', d: `Mulai dari kategori terbesar, yaitu ${Object.keys(spentAll)[0]}.` });
+
+  const hidden = lsGet(TIP_KEY, {});
+  const rank = { bad: 0, warn: 1, info: 2, good: 3 };
+  return out.filter((x) => hidden[x.id] !== day).sort((a, b) => rank[a.tone] - rank[b.tone]);
+}
+
+function tipsCard() {
+  const tips = smartTips().slice(0, 3);
+  const dayNo = Math.floor((Date.now() + 8 * 3600e3) / 864e5);
+  const edu = TIPS_EDU[dayNo % TIPS_EDU.length];
+  const rows = tips.map((x) => `<div class="tip ${x.tone}"><span class="tip-ic">${ic(x.icon)}</span>
+    <button type="button" class="tip-b" ${x.view ? `data-view="${x.view}"` : ''}><b>${esc(x.t)}</b><small>${esc(x.d)}</small></button>
+    <button type="button" class="tip-x" data-tipx="${esc(x.id)}" aria-label="Sembunyikan">✕</button></div>`).join('');
+  return `<div class="card pad tips"><div class="card-h"><h3>Pengingat &amp; tips</h3></div>${rows}
+    <div class="tip edu"><span class="tip-ic">${ic('heart')}</span><div class="tip-b"><b>Tips hari ini</b><small>${esc(edu)}</small></div></div></div>`;
 }
 
 function miItem(t) {
@@ -437,6 +600,7 @@ function renderDashboard() {
   $('#page').innerHTML = `<div class="page">
     ${head('Dashboard', 'home', true)}
     ${summary()}
+    ${tipsCard()}
     <div class="two">
       <div class="card pad">
         <div class="card-h"><h3>Rekening &amp; Tabungan</h3></div>
@@ -726,6 +890,7 @@ function renderPengaturan() {
       <button type="button" class="set-link" data-view="anggaran"><span class="mi-ic ic-blue">${ic('pie')}</span><span class="sl-t"><b>Anggaran</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="theme"><span class="mi-ic ic-blue">${ic('moon')}</span><span class="sl-t"><b>Tampilan</b></span><span class="sl-v">${{ auto: 'Otomatis', light: 'Terang', dark: 'Gelap' }[getMode()]}</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="round"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Pembulatan saldo</b></span><span class="sl-v">${{ 1: 'Tepat', 1000: 'Ribuan', 10000: 'Puluhan ribu', 100000: 'Ratusan ribu' }[getRound()]}</span>${ic('chevR')}</button>
+      <button type="button" class="set-link" data-push-toggle><span class="mi-ic ic-blue">${ic('bell')}</span><span class="sl-t"><b>Notifikasi</b></span><span class="sl-v">${S.pushLabel || '…'}</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="zoom"><span class="mi-ic ic-blue">${ic('sliders')}</span><span class="sl-t"><b>Ukuran tampilan</b></span><span class="sl-v">${getZoom()}%</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="backup"><span class="mi-ic ic-blue">${ic('download')}</span><span class="sl-t"><b>Cadangan</b></span>${ic('chevR')}</button>
     </div>
@@ -791,19 +956,28 @@ async function saveTxn(f) {
   const type = f.dataset.type || 'expense';
   const desc = f.desc.value.trim();
   const category = f.category.value;
-  if (f.category.dataset.manual) await learnRule(desc, category);
+  const online = navigator.onLine && !S.offline;
+  if (f.category.dataset.manual && online) await learnRule(desc, category);
 
-  const { error } = await sb.from('transactions').insert({
-    family_id: famId(), owner_id: myId(), account_id: account.id,
+  const row = {
+    id: newId(), family_id: famId(), owner_id: myId(), account_id: account.id,
     type, amount: num(f.amount.value),
     description: desc, category,
     visibility: isFamilyAcc(account) || f.shared.checked ? 'shared' : 'private',
     status: 'ok', txn_date: today(), source: 'manual',
-  });
-  if (error) return toast(error.message);
+  };
+  if (online) {
+    const { error } = await sb.from('transactions').insert(row);
+    if (!error) { $('#dlg-add').close(); toast('Tersimpan'); return refresh(); }
+    if (!isNetErr(error)) return toast(error.message);
+  }
+  // tidak ada sinyal: simpan di perangkat, dikirim otomatis saat online lagi
+  lsSet(QUEUE_KEY, [...getQueue(), { row, at: Date.now() }]);
+  S.offline = true;
+  applyQueued();
   $('#dlg-add').close();
-  toast('Tersimpan');
-  await refresh();
+  toast('Tersimpan di perangkat. Akan dikirim saat online.');
+  render();
 }
 
 function syncWd() {
@@ -910,6 +1084,48 @@ window.addEventListener('popstate', (e) => {
 });
 try { history.replaceState({ view: S.view }, ''); } catch {}
 
+// ================= Notifikasi push =================
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const keyBytes = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
+async function refreshPushState() {
+  let l = 'Mati';
+  if (!pushSupported()) l = isIOS && !isStandalone() ? 'Pasang dulu' : 'Tidak didukung';
+  else if (Notification.permission === 'denied') l = 'Diblokir';
+  else {
+    try { const reg = await navigator.serviceWorker.ready; l = (await reg.pushManager.getSubscription()) && Notification.permission === 'granted' ? 'Aktif' : 'Mati'; } catch { l = 'Mati'; }
+  }
+  if (l !== S.pushLabel) { S.pushLabel = l; if (S.view === 'pengaturan' && S.profile) render(); }
+}
+async function togglePush() {
+  if (!pushSupported()) {
+    return toast(isIOS && !isStandalone() ? 'Di iPhone: ketuk Bagikan, pilih Tambah ke Layar Utama, lalu buka HerMoney dari ikon itu.' : 'Browser ini belum mendukung notifikasi.');
+  }
+  if (S.offline || !navigator.onLine) return toast('Butuh internet untuk mengatur notifikasi.');
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const cur = await reg.pushManager.getSubscription();
+    if (cur && Notification.permission === 'granted') {
+      await sb.functions.invoke('notify', { body: { action: 'unsubscribe', endpoint: cur.endpoint } });
+      await cur.unsubscribe();
+      toast('Notifikasi dimatikan di perangkat ini');
+    } else {
+      if (Notification.permission === 'denied') return toast('Notifikasi diblokir. Buka pengaturan situs di browser, lalu izinkan notifikasi.');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return toast('Izin notifikasi tidak diberikan.');
+      const { data, error } = await sb.functions.invoke('notify', { body: { action: 'key' } });
+      if (error || !data || !data.key) return toast('Fungsi notifikasi belum dipasang di server (lihat panduan).');
+      if (cur) await cur.unsubscribe();
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(data.key) });
+      const r = await sb.functions.invoke('notify', { body: { action: 'subscribe', sub: sub.toJSON(), ua: navigator.userAgent } });
+      if (r.error) { await sub.unsubscribe(); return toast('Gagal mendaftarkan perangkat ke server.'); }
+      toast('Notifikasi aktif. Cek layar HP Anda.');
+    }
+  } catch (e) { toast('Gagal: ' + (e.message || e)); }
+  await refreshPushState();
+}
+
 const ZOOM_KEY = 'hm_zoom';
 const getZoom = () => { try { const z = parseInt(localStorage.getItem(ZOOM_KEY), 10); return z >= 40 && z <= 150 ? z : 100; } catch { return 100; } };
 function setZoom(z) {
@@ -957,6 +1173,7 @@ async function saveBal(f) {
   const { error } = await sb.from('accounts').update({ opening_balance: Number(acc.opening_balance) + (target - cur) }).eq('id', id);
   if (error) return toast(error.message);
   $('#dlg-bal').close();
+  lsSet(CHECK_KEY, Date.now());
   toast('Saldo disesuaikan');
   await refresh();
 }
@@ -1168,6 +1385,9 @@ document.addEventListener('click', async (e) => {
   if (t.closest('[data-pick-photo]')) { const fi = $('#photo-file'); if (fi) fi.click(); return; }
   if (t.closest('[data-del-photo]')) return savePhoto(null);
   if (t.closest('#btn-avatar')) return go('pengaturan');
+  if (t.closest('[data-push-toggle]')) return togglePush();
+  const tx = t.closest('[data-tipx]');
+  if (tx) { const h = lsGet(TIP_KEY, {}); h[tx.dataset.tipx] = today(); lsSet(TIP_KEY, h); return render(); }
   const pk = t.closest('[data-pick]');
   if (pk) return openPick(pk.dataset.pick);
   const po = t.closest('[data-pick-do]');
@@ -1179,7 +1399,7 @@ document.addEventListener('click', async (e) => {
   const tm = t.closest('[data-theme-mode]');
   if (tm) return setMode(tm.dataset.themeMode);
   if (t.closest('#btn-theme')) return setMode(isDark() ? 'light' : 'dark');
-  if (t.closest('#btn-logout')) return sb.auth.signOut();
+  if (t.closest('#btn-logout')) { try { localStorage.removeItem(SNAP_KEY); localStorage.removeItem(QUEUE_KEY); } catch {} return sb.auth.signOut(); }
   if (t.closest('#btn-signup')) {
     const f = $('#form-login');
     if (!f.email.value || f.password.value.length < 6) return toast('Isi email dan password (min. 6 karakter) dulu');
@@ -1230,6 +1450,8 @@ document.addEventListener('submit', async (e) => {
     if (error) return toast(error.message);
     const { data: { session } } = await sb.auth.getSession();
     route(session);
+  } else if (id !== 'form-add' && (S.offline || !navigator.onLine)) {
+    toast('Fitur ini butuh internet. Hanya mencatat transaksi yang bisa offline.');
   } else if (id === 'form-add') await saveTxn(f);
   else if (id === 'form-withdraw') await saveWithdraw(f);
   else if (id === 'form-edit') await saveEdit(f);
@@ -1288,6 +1510,17 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 document.querySelectorAll('[data-i]').forEach((el) => { el.innerHTML = ic(el.dataset.i); });
 applyTheme();
 fillMonths();
+if ('serviceWorker' in navigator) {
+  const firstInstall = !navigator.serviceWorker.controller;
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').then(async () => {
+      await navigator.serviceWorker.ready;
+      // pemasangan pertama: muat ulang sekali supaya semua berkas ikut tersimpan untuk mode offline
+      if (firstInstall && !sessionStorage.getItem('hm_swreload')) { sessionStorage.setItem('hm_swreload', '1'); location.reload(); return; }
+      refreshPushState();
+    }).catch(() => {});
+  });
+}
 sb.auth.onAuthStateChange((evt, session) => {
   if (evt === 'TOKEN_REFRESHED') return;
   route(session);
