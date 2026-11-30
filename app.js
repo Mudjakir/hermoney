@@ -839,6 +839,7 @@ function renderLaporan() {
   const pct = (v) => Math.round((v / max) * 100);
   $('#page').innerHTML = `<div class="page">
     ${head('Laporan', 'chart')}
+    <button type="button" class="btn-primary rpt-btn" data-report>${ic('download')} Buka laporan lengkap (PDF)</button>
     <div class="sum"><div class="sum-d">
       <div class="card sc"><span class="circ in-c">${ic('arrowDown')}</span><div><small>Pemasukan</small><b>${rp(st.income)}</b></div></div>
       <div class="card sc"><span class="circ out-c">${ic('arrowUp')}</span><div><small>Pengeluaran</small><b>${rp(st.expense)}</b></div></div>
@@ -1169,7 +1170,7 @@ function openPick(kind) {
     ? [[1, 'Tepat', 'Rp 8.188.405'], [1000, 'Ribuan', 'Rp 8.188.000'], [10000, 'Puluhan ribu', 'Rp 8.190.000'], [100000, 'Ratusan ribu', 'Rp 8.200.000']].map(([v, l, d]) => ({ k: 'round:' + v, l, d: 'Contoh: ' + d, on: getRound() === v }))
     : kind === 'zoom'
     ? [50, 75, 90, 100, 110, 125].map((z) => ({ k: 'zoom:' + z, l: z + '%', d: z === 100 ? 'Standar' : z < 100 ? 'Lebih kecil, muat lebih banyak' : 'Lebih besar', on: getZoom() === z }))
-    : [{ k: 'backup:csv', l: 'Excel', d: 'Daftar transaksi, bisa dibuka di Excel' }, { k: 'backup:json', l: 'Arsip lengkap', d: 'Semua data, untuk disimpan sebagai cadangan' }];
+    : [{ k: 'backup:pdf', l: 'Laporan PDF', d: 'Ringkasan bulanan dengan diagram, mudah dipahami' }, { k: 'backup:csv', l: 'Excel', d: 'Daftar transaksi, bisa dibuka di Excel' }, { k: 'backup:json', l: 'Arsip lengkap', d: 'Semua data, untuk disimpan sebagai cadangan' }];
   $('#pick-title').textContent = kind === 'theme' ? 'Tampilan' : kind === 'zoom' ? 'Ukuran tampilan' : kind === 'round' ? 'Pembulatan saldo' : 'Cadangan data';
   $('#pick-list').innerHTML = opts.map((o) => `<button type="button" class="pick-opt${o.on ? ' on' : ''}" data-pick-do="${o.k}"><span><b>${o.l}</b>${o.d ? `<small>${o.d}</small>` : ''}</span>${o.on ? ic('check') : ''}</button>`).join('');
   $('#dlg-pick').showModal();
@@ -1280,7 +1281,51 @@ function downloadFile(name, mime, content) {
   setTimeout(() => URL.revokeObjectURL(u), 2000);
 }
 
+// ================= Laporan PDF =================
+function reportData(ym) {
+  const list = scoped();
+  const st = monthStats(list, ym);
+  const prev = monthStats(list, ymAdd(ym, -1));
+  const cats = byCategory(list, ym).map(([name, value]) => ({ name, value }));
+  const cur = nowKey();
+  const months = [];
+  for (let i = 5; i >= 0; i--) { const m = ymAdd(ym, -i); const x = monthStats(list, m); months.push({ label: BULAN[+m.slice(5) - 1], income: x.income, expense: x.expense, current: m === ym }); }
+  let budgets = [], budgetNote = '';
+  if (S.scope === 'mine') budgetNote = 'Anggaran berlaku untuk keluarga, lihat pada laporan Keluarga.';
+  else {
+    const sp = {};
+    S.txns.filter((t) => t.visibility === 'shared' && t.status === 'ok' && t.txn_date.startsWith(ym) && isSpend(t))
+      .forEach((t) => { const c = t.category || 'Lainnya'; sp[c] = (sp[c] || 0) + Number(t.amount); });
+    budgets = S.budgets.map((b) => ({ category: b.category, amount: Number(b.amount), spent: sp[b.category] || 0 }));
+  }
+  const inMonth = list.filter((t) => t.txn_date.startsWith(ym) && t.status === 'ok');
+  const counted = inMonth.filter((t) => t.type === 'income' || isSpend(t)).sort((a, b) => (a.txn_date < b.txn_date ? 1 : a.txn_date > b.txn_date ? -1 : 0));
+  const view = (t) => { const v = txView(t); return { date: t.txn_date, desc: v.title, cat: v.cat, acc: accName(t.account_id), amount: Number(t.amount), income: t.type === 'income' }; };
+  const [yy, mm] = ym.split('-').map(Number);
+  const dim = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+  const bal = balances();
+  return {
+    ym, income: st.income, expense: st.expense, prevExpense: prev.expense, cats, months, budgets, budgetNote,
+    top: counted.filter(isSpend).sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 5).map(view),
+    accounts: scopeAccounts().map((a) => ({ name: a.name, balance: bal[a.id] || 0 })),
+    txns: counted.slice(0, 300).map(view), truncated: counted.length > 300,
+    days: ym === cur ? Number(today().slice(8)) : dim,
+    scopeLabel: S.scope === 'mine' ? 'Pribadi · ' + (S.profile?.name || '') : (/^keluarga/i.test(S.family?.name || '') ? '' : 'Keluarga ') + (S.family?.name || ''),
+    madeAt: new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10).split('-').reverse().join('/'),
+  };
+}
+const ymAdd = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + d, 1)).toISOString().slice(0, 7); };
+async function openReport() {
+  toast('Menyiapkan laporan…');
+  try {
+    const mod = await import('./laporan.js?v=1');
+    const first = S.txns.reduce((m, t) => (t.txn_date.slice(0, 7) < m ? t.txn_date.slice(0, 7) : m), nowKey());
+    mod.showReport(reportData, S.month > nowKey() ? nowKey() : S.month, first, nowKey());
+  } catch (e) { toast('Laporan belum bisa dibuka. Pastikan file laporan.js sudah diunggah ke GitHub.'); }
+}
+
 function exportData(kind) {
+  if (kind === 'pdf') return openReport();
   const stamp = today();
   if (kind === 'json') {
     const mine = (x) => x.owner_id === null || x.owner_id === undefined || x.owner_id === myId();
@@ -1405,6 +1450,7 @@ document.addEventListener('click', async (e) => {
   if (t.closest('[data-pick-photo]')) { const fi = $('#photo-file'); if (fi) fi.click(); return; }
   if (t.closest('[data-del-photo]')) return savePhoto(null);
   if (t.closest('#btn-avatar')) return go('pengaturan');
+  if (t.closest('[data-report]')) return openReport();
   if (t.closest('[data-push-toggle]')) return togglePush();
   const tx = t.closest('[data-tipx]');
   if (tx) { const h = lsGet(TIP_KEY, {}); h[tx.dataset.tipx] = today(); lsSet(TIP_KEY, h); return render(); }

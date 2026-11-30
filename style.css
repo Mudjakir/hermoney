@@ -722,3 +722,7 @@ html[data-theme="dark"] .tip.edu{background:transparent}
 /* banner mode offline */
 .banner.off{background:#eaf2ff;color:#1e40af;border-left:5px solid #64748b}
 html[data-theme="dark"] .banner.off{background:rgba(148,163,184,.14);color:#cbd5e1;border-left-color:#94a3b8}
+
+/* tombol laporan PDF */
+.rpt-btn{width:100%;margin:2px 0 14px}
+@media (min-width:900px){.rpt-btn{width:auto;margin:0 0 16px}}
