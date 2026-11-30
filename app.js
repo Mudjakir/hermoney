@@ -1098,6 +1098,20 @@ async function refreshPushState() {
   }
   if (l !== S.pushLabel) { S.pushLabel = l; if (S.view === 'pengaturan' && S.profile) render(); }
 }
+async function fnErr(error, data) {
+  try {
+    const c = error && error.context;
+    if (c && typeof c.text === 'function') {
+      const t = await c.text();
+      let msg = t;
+      try { const j = JSON.parse(t); msg = j.error || j.message || t; } catch {}
+      return (c.status ? '[' + c.status + '] ' : '') + String(msg).slice(0, 160);
+    }
+  } catch {}
+  if (error && error.message) return String(error.message).slice(0, 160);
+  if (data && data.error) return String(data.error).slice(0, 160);
+  return 'tidak ada jawaban dari server';
+}
 async function togglePush() {
   if (!pushSupported()) {
     return toast(isIOS && !isStandalone() ? 'Di iPhone: ketuk Bagikan, pilih Tambah ke Layar Utama, lalu buka HerMoney dari ikon itu.' : 'Browser ini belum mendukung notifikasi.');
@@ -1115,11 +1129,11 @@ async function togglePush() {
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') return toast('Izin notifikasi tidak diberikan.');
       const { data, error } = await sb.functions.invoke('notify', { body: { action: 'key' } });
-      if (error || !data || !data.key) return toast('Fungsi notifikasi belum dipasang di server (lihat panduan).');
+      if (error || !data || !data.key) return toast('Notifikasi gagal: ' + (await fnErr(error, data)));
       if (cur) await cur.unsubscribe();
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(data.key) });
       const r = await sb.functions.invoke('notify', { body: { action: 'subscribe', sub: sub.toJSON(), ua: navigator.userAgent } });
-      if (r.error) { await sub.unsubscribe(); return toast('Gagal mendaftarkan perangkat ke server.'); }
+      if (r.error) { await sub.unsubscribe(); return toast('Gagal mendaftar: ' + (await fnErr(r.error, r.data))); }
       toast('Notifikasi aktif. Cek layar HP Anda.');
     }
   } catch (e) { toast('Gagal: ' + (e.message || e)); }
