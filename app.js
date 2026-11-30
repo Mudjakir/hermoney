@@ -165,7 +165,7 @@ const sumOf = (arr) => arr.reduce((s, t) => s + Number(t.amount), 0);
 const show = (id, on) => $('#' + id).classList.toggle('hidden', !on);
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2800);
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), msg.length > 50 ? 9000 : 2800);
 }
 const myId = () => S.user.id;
 const famId = () => S.profile.family_id;
@@ -1112,31 +1112,37 @@ async function fnErr(error, data) {
   if (data && data.error) return String(data.error).slice(0, 160);
   return 'tidak ada jawaban dari server';
 }
+const withTO = (p, ms, label) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('Macet di langkah: ' + label + ' (lebih dari ' + ms / 1000 + ' detik)')), ms))]);
+let pushBusy = false;
 async function togglePush() {
+  if (pushBusy) return toast('Sedang memproses, tunggu sebentar…');
   if (!pushSupported()) {
     return toast(isIOS && !isStandalone() ? 'Di iPhone: ketuk Bagikan, pilih Tambah ke Layar Utama, lalu buka HerMoney dari ikon itu.' : 'Browser ini belum mendukung notifikasi.');
   }
   if (S.offline || !navigator.onLine) return toast('Butuh internet untuk mengatur notifikasi.');
+  pushBusy = true;
+  toast('Memproses notifikasi…');
   try {
-    const reg = await navigator.serviceWorker.ready;
-    const cur = await reg.pushManager.getSubscription();
+    const reg = await withTO(navigator.serviceWorker.ready, 6000, '1 menyiapkan aplikasi (sw.js belum aktif, upload sw.js ke GitHub)');
+    const cur = await withTO(reg.pushManager.getSubscription(), 6000, '2 cek langganan');
     if (cur && Notification.permission === 'granted') {
-      await sb.functions.invoke('notify', { body: { action: 'unsubscribe', endpoint: cur.endpoint } });
+      try { await withTO(sb.functions.invoke('notify', { body: { action: 'unsubscribe', endpoint: cur.endpoint } }), 8000, 'matikan di server'); } catch {}
       await cur.unsubscribe();
       toast('Notifikasi dimatikan di perangkat ini');
     } else {
       if (Notification.permission === 'denied') return toast('Notifikasi diblokir. Buka pengaturan situs di browser, lalu izinkan notifikasi.');
-      const perm = await Notification.requestPermission();
+      const perm = await withTO(Notification.requestPermission(), 30000, '3 izin notifikasi');
       if (perm !== 'granted') return toast('Izin notifikasi tidak diberikan.');
-      const { data, error } = await sb.functions.invoke('notify', { body: { action: 'key' } });
+      const { data, error } = await withTO(sb.functions.invoke('notify', { body: { action: 'key' } }), 10000, '4 minta kunci dari server');
       if (error || !data || !data.key) return toast('Notifikasi gagal: ' + (await fnErr(error, data)));
       if (cur) await cur.unsubscribe();
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(data.key) });
-      const r = await sb.functions.invoke('notify', { body: { action: 'subscribe', sub: sub.toJSON(), ua: navigator.userAgent } });
+      const sub = await withTO(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(data.key) }), 15000, '5 daftar ke layanan push Chrome');
+      const r = await withTO(sb.functions.invoke('notify', { body: { action: 'subscribe', sub: sub.toJSON(), ua: navigator.userAgent } }), 10000, '6 simpan perangkat di server');
       if (r.error) { await sub.unsubscribe(); return toast('Gagal mendaftar: ' + (await fnErr(r.error, r.data))); }
       toast('Notifikasi aktif. Cek layar HP Anda.');
     }
   } catch (e) { toast('Gagal: ' + (e.message || e)); }
+  finally { pushBusy = false; }
   await refreshPushState();
 }
 
