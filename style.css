@@ -687,7 +687,13 @@ html[data-theme="dark"] .pick-opt .ic{color:#9cc0ff}
 #dlg-cat .row-btn,#dlg-bal .row-btn{display:flex;flex-direction:column;align-items:stretch;gap:12px}
 #dlg-cat .row-btn .btn-primary,#dlg-bal .row-btn .btn-primary{width:100%;height:50px}
 
-/* logo = sama dengan ikon di layar HP */
+/* logo = tulisan Meowney (latar transparan, cocok di tema gelap dan terang) */
+.logo .logo-word{height:42px;width:auto;flex:none;filter:drop-shadow(0 3px 8px rgba(37,99,235,.35))}
+.logo.big .logo-word{height:84px}
+@media (max-width:600px){.m-logo .logo-word{height:38px}}
+@media (max-width:350px){.m-logo .logo-word{height:32px}}
+
+/* ikon kecil (tidak dipakai di header lagi) */
 .logo .logo-img{width:36px;height:36px;border-radius:10px;flex:none;box-shadow:0 6px 14px rgba(37,99,235,.28)}
 .logo.big .logo-img{width:64px;height:64px;border-radius:18px}
 
