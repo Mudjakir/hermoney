@@ -732,3 +732,4 @@ html[data-theme="dark"] .banner.off{background:rgba(148,163,184,.14);color:#cbd5
 /* tombol laporan PDF */
 .rpt-btn{width:100%;margin:2px 0 14px}
 @media (min-width:900px){.rpt-btn{width:auto;margin:0 0 16px}}
+html[data-theme="dark"] .logo .logo-word{filter:drop-shadow(0 0 10px rgba(96,165,250,.35))}
