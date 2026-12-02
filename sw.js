@@ -1,5 +1,5 @@
-// HerMoney service worker: mode offline + notifikasi push
-const VER = 'hm-v1';
+// Meowney service worker: mode offline + notifikasi push
+const VER = 'mw-v2';
 const CROSS = ['esm.sh', 'fonts.googleapis.com', 'fonts.gstatic.com'];   // pustaka dan font disimpan agar bisa offline
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -50,7 +50,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'HerMoney', {
+  e.waitUntil(self.registration.showNotification(d.title || 'Meowney', {
     body: d.body || '', icon: 'icon-192.png', badge: 'icon-192.png', tag: d.tag || undefined, renotify: !!d.tag, data: { url: d.url || './' },
   }));
 });

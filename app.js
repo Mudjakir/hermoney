@@ -1125,7 +1125,7 @@ let pushBusy = false;
 async function togglePush() {
   if (pushBusy) return toast('Sedang memproses, tunggu sebentar…');
   if (!pushSupported()) {
-    return toast(isIOS && !isStandalone() ? 'Di iPhone: ketuk Bagikan, pilih Tambah ke Layar Utama, lalu buka HerMoney dari ikon itu.' : 'Browser ini belum mendukung notifikasi.');
+    return toast(isIOS && !isStandalone() ? 'Di iPhone: ketuk Bagikan, pilih Tambah ke Layar Utama, lalu buka Meowney dari ikon itu.' : 'Browser ini belum mendukung notifikasi.');
   }
   if (S.offline || !navigator.onLine) return toast('Butuh internet untuk mengatur notifikasi.');
   pushBusy = true;
@@ -1282,8 +1282,8 @@ async function saveBudget(f) {
 // ----- Bagikan undangan & cadangan data -----
 async function shareInvite() {
   const url = location.origin + location.pathname.replace(/index\.html$/, '');
-  const text = `Yuk catat keuangan keluarga bareng di HerMoney 💙\n\n1. Buka: ${url}\n2. Daftar akun, pilih "Gabung keluarga"\n3. Masukkan kode undangan: ${S.family?.invite_code}`;
-  if (navigator.share) { try { await navigator.share({ title: 'HerMoney', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  const text = `Yuk catat keuangan keluarga bareng di Meowney 💙\n\n1. Buka: ${url}\n2. Daftar akun, pilih "Gabung keluarga"\n3. Masukkan kode undangan: ${S.family?.invite_code}`;
+  if (navigator.share) { try { await navigator.share({ title: 'Meowney', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
   window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
 }
 
@@ -1332,7 +1332,7 @@ const ymAdd = (ym, d) => { const [y, m] = ym.split('-').map(Number); return new 
 async function openReport() {
   toast('Menyiapkan laporan…');
   try {
-    const mod = await import('./laporan.js?v=1');
+    const mod = await import('./laporan.js?v=2');
     const first = S.txns.reduce((m, t) => (t.txn_date.slice(0, 7) < m ? t.txn_date.slice(0, 7) : m), nowKey());
     mod.showReport(reportData, S.month > nowKey() ? nowKey() : S.month, first, nowKey());
   } catch (e) { toast('Laporan belum bisa dibuka. Pastikan file laporan.js sudah diunggah ke GitHub.'); }
@@ -1343,9 +1343,9 @@ function exportData(kind) {
   const stamp = today();
   if (kind === 'json') {
     const mine = (x) => x.owner_id === null || x.owner_id === undefined || x.owner_id === myId();
-    const data = { aplikasi: 'HerMoney', diekspor: new Date().toISOString(), keluarga: S.family?.name,
+    const data = { aplikasi: 'Meowney', diekspor: new Date().toISOString(), keluarga: S.family?.name,
       rekening: S.accounts.filter(mine), transaksi: S.txns, anggaran: S.budgets };
-    downloadFile(`hermoney-cadangan-${stamp}.json`, 'application/json', JSON.stringify(data, null, 2));
+    downloadFile(`meowney-cadangan-${stamp}.json`, 'application/json', JSON.stringify(data, null, 2));
   } else {
     const TY = { income: 'Pemasukan', expense: 'Pengeluaran', transfer: 'Transfer', withdrawal: 'Tarik tunai' };
     const q = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
@@ -1354,7 +1354,7 @@ function exportData(kind) {
       accName(t.account_id), t.to_account_id ? accName(t.to_account_id) : '', t.status === 'pending' ? 'Belum dicatat' : 'Selesai',
       t.visibility === 'shared' ? 'Keluarga' : 'Pribadi', memberName(t.owner_id), t.source === 'email' ? 'Email' : 'Manual']);
     const csv = '\uFEFF' + [head, ...rows].map((r) => r.map(q).join(';')).join('\r\n');
-    downloadFile(`hermoney-transaksi-${stamp}.csv`, 'text/csv;charset=utf-8', csv);
+    downloadFile(`meowney-transaksi-${stamp}.csv`, 'text/csv;charset=utf-8', csv);
   }
   toast('Berkas diunduh');
 }

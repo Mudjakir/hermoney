@@ -1,4 +1,4 @@
-// HerMoney: laporan keuangan bulanan (tampil di layar, bisa disimpan sebagai PDF lewat Cetak)
+// Meowney: laporan keuangan bulanan (tampil di layar, bisa disimpan sebagai PDF lewat Cetak)
 // Modul ini murni tampilan: semua data dihitung di app.js lalu dikirim ke sini.
 
 const BLN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -196,7 +196,7 @@ export function reportHtml(d) {
 
     <h2 class="brk">6. Daftar semua transaksi ${esc(ymLabel(d.ym))}</h2>
     ${rows ? `<table><thead><tr><th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th>Rekening</th><th class="r">Jumlah</th></tr></thead><tbody>${rows}</tbody></table>${d.truncated ? `<p class="why">Hanya ${d.txns.length} transaksi terbaru yang ditampilkan.</p>` : ''}` : '<div class="empty">Tidak ada transaksi.</div>'}
-    <div class="foot">HerMoney · laporan ini dibuat otomatis dari catatan Anda</div>
+    <div class="foot">Meowney · laporan ini dibuat otomatis dari catatan Anda</div>
   </div>`;
 }
 
@@ -232,7 +232,7 @@ export function showReport(getData, startYm, minYm, maxYm) {
     if (a === 'close') close();
     else if (a === 'prev' && ym > minYm) { ym = ymShift(ym, -1); draw(); }
     else if (a === 'next' && ym < maxYm) { ym = ymShift(ym, 1); draw(); }
-    else if (a === 'pdf') { const t = document.title; document.title = 'HerMoney-Laporan-' + ym; window.print(); setTimeout(() => { document.title = t; }, 800); }
+    else if (a === 'pdf') { const t = document.title; document.title = 'Meowney-Laporan-' + ym; window.print(); setTimeout(() => { document.title = t; }, 800); }
   });
   document.addEventListener('keydown', onKey);
   draw();
