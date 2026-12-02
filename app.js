@@ -227,6 +227,9 @@ const scopeAccounts = () => S.scope === 'mine'
 
 // transaksi email hanya perlu dicek kalau aturan otomatis tidak menemukan kategori (jatuh ke 'Lainnya')
 const needsRv = (t) => !!t.needs_review && (!t.category || t.category === 'Lainnya');
+// anggaran: tab Keluarga = anggaran keluarga (dari transaksi bersama); tab Pribadi = anggaran pribadi (dari semua pengeluaran saya)
+const scopeBudgets = () => S.budgets.filter((b) => (S.scope === 'mine' ? b.owner_id === myId() : !b.owner_id));
+const budgetBase = () => (S.scope === 'mine' ? scoped() : S.txns.filter((t) => t.visibility === 'shared'));
 const isSpend = (t) => t.type === 'expense' || (t.type === 'withdrawal' && !t.to_account_id);
 function monthStats(list, ym = S.month) {
   const m = list.filter((t) => t.txn_date.startsWith(ym) && t.status === 'ok');
@@ -394,7 +397,7 @@ function render() {
     `<button class="tab ${S.view === v ? 'active' : ''}" data-view="${v}">${ic(i)}<span>${l}</span></button>`).join('');
   $('#scope').innerHTML = scopeHtml();
   $('#m-scope').innerHTML = scopeHtml();
-  const noScope = ['pengaturan', 'rekening', 'anggaran'].includes(S.view);   // Pengaturan bukan halaman "hasil"
+  const noScope = ['pengaturan', 'rekening'].includes(S.view);   // Pengaturan bukan halaman "hasil"
   $('#scope').classList.toggle('hidden', noScope);
   $('#m-scope').classList.toggle('hidden', noScope);
 
@@ -491,17 +494,19 @@ function smartTips() {
   const spentAll = Object.fromEntries(byCategory(list));
 
   // 1. anggaran hampir / sudah lewat (anggaran dihitung dari transaksi keluarga)
-  const spentB = Object.fromEntries(byCategory(shared));
-  S.budgets.forEach((b) => {
+  const spentB = Object.fromEntries(byCategory(budgetBase()));
+  const bds = scopeBudgets();
+  const bn = S.scope === 'mine' ? 'pribadi ' : '';
+  bds.forEach((b) => {
     const sp = spentB[b.category] || 0, amt = Number(b.amount), pct = Math.round((sp / amt) * 100);
     if (pct >= 100) out.push({ id: 'b100-' + b.category, tone: 'bad', icon: 'bolt', view: 'anggaran',
-      t: `Anggaran ${b.category} terlampaui`, d: `Sudah ${rp(sp)}, lebih ${rp(sp - amt)} dari anggaran ${rp(amt)}.` });
+      t: `Anggaran ${bn}${b.category} terlampaui`, d: `Sudah ${rp(sp)}, lebih ${rp(sp - amt)} dari anggaran ${rp(amt)}.` });
     else if (pct >= 80) out.push({ id: 'b80-' + b.category, tone: 'warn', icon: 'pie', view: 'anggaran',
-      t: `${b.category} sudah ${pct}% dari anggaran`, d: `Sisa ${rp(amt - sp)} untuk ${left} hari lagi. Rata-rata ${rp((amt - sp) / Math.max(left, 1))} per hari.` });
+      t: `${b.category} sudah ${pct}% dari anggaran ${bn}`.trim(), d: `Sisa ${rp(amt - sp)} untuk ${left} hari lagi. Rata-rata ${rp((amt - sp) / Math.max(left, 1))} per hari.` });
   });
 
   // 2. kategori besar tanpa anggaran (kelipatan Rp 1 juta)
-  const budgeted = new Set(S.budgets.map((b) => b.category));
+  const budgeted = new Set(bds.map((b) => b.category));
   Object.entries(spentAll).forEach(([c, v]) => {
     if (budgeted.has(c) || v < 1000000) return;
     const lvl = Math.floor(v / 1000000);
@@ -535,7 +540,7 @@ function smartTips() {
   }
 
   // 6. belum ada anggaran
-  if (S.budgetsOk && !S.budgets.length && Object.keys(spentAll).length)
+  if (S.budgetsOk && !bds.length && Object.keys(spentAll).length)
     out.push({ id: 'nobudget', tone: 'info', icon: 'pie', view: 'anggaran', t: 'Belum ada anggaran', d: `Mulai dari kategori terbesar, yaitu ${Object.keys(spentAll)[0]}.` });
 
   const hidden = lsGet(TIP_KEY, {});
@@ -596,7 +601,7 @@ function catBars(list, limit = 99) {
 // ================= Dashboard =================
 function renderDashboard() {
   const list = scoped();
-  const recent = list.filter((t) => t.status === 'ok').slice(0, 6);
+  const recent = list.filter((t) => t.status === 'ok' && t.txn_date.startsWith(S.month)).slice(0, 6);
   const bal = balances();
   const accs = scopeAccounts();
   $('#page').innerHTML = `<div class="page">
@@ -616,7 +621,7 @@ function renderDashboard() {
     </div>
     <div class="card pad">
       <div class="card-h"><h3>Transaksi terbaru</h3><button class="link" data-view="transaksi">Lihat semua</button></div>
-      ${recent.length ? `<div class="mlist">${recent.map(miItem).join('')}</div>` : '<p class="muted">Belum ada transaksi. Tekan Tambah Transaksi untuk mulai.</p>'}
+      ${recent.length ? `<div class="mlist">${recent.map(miItem).join('')}</div>` : `<p class="muted">${list.length ? 'Belum ada transaksi pada bulan ini. Pilih bulan lain di bagian atas, atau tekan Lihat semua.' : 'Belum ada transaksi. Tekan Tambah Transaksi untuk mulai.'}</p>`}
     </div>
   </div>`;
 }
@@ -796,11 +801,11 @@ function renderAnggaran() {
     body = `<div class="notice"><b>Menu Anggaran perlu satu langkah tambahan (hanya sekali).</b><br>
       Buka Supabase &gt; SQL Editor, tempel isi file <b>update-anggaran.sql</b>, lalu klik Run. Setelah itu muat ulang halaman ini.</div>`;
   } else {
-    const spentList = S.txns.filter((t) => t.visibility === 'shared');
-    const spent = Object.fromEntries(byCategory(spentList));
-    const totB = S.budgets.reduce((s, b) => s + Number(b.amount), 0);
-    const totS = S.budgets.reduce((s, b) => s + (spent[b.category] || 0), 0);
-    const rows = [...S.budgets].sort((a, b) => a.category.localeCompare(b.category)).map((b) => {
+    const bds = scopeBudgets(), mineB = S.scope === 'mine';
+    const spent = Object.fromEntries(byCategory(budgetBase()));
+    const totB = bds.reduce((s, b) => s + Number(b.amount), 0);
+    const totS = bds.reduce((s, b) => s + (spent[b.category] || 0), 0);
+    const rows = [...bds].sort((a, b) => a.category.localeCompare(b.category)).map((b) => {
       const sp = spent[b.category] || 0;
       const pct = Math.round((sp / Number(b.amount)) * 100);
       const col = pct >= 100 ? '#ef4444' : pct >= 80 ? '#f59e0b' : '#16a34a';
@@ -817,14 +822,14 @@ function renderAnggaran() {
     }).join('');
     body = `
       <form id="form-budget" class="card pad stack">
-        <h3>Atur anggaran bulanan</h3>
+        <h3>${mineB ? 'Anggaran pribadi saya' : 'Anggaran keluarga'}</h3>
         <div class="form-grid">
           <select class="inp" name="category">${catOptions('expense', 'Belanja Bulanan')}</select>
           <input class="inp" name="amount" type="text" inputmode="numeric" autocomplete="off" data-money placeholder="Batas per bulan (Rp)" required>
         </div>
-        <div class="row-btn"><span class="muted small">Dihitung dari transaksi yang dibagikan ke keluarga pada bulan terpilih.</span><button class="btn-primary">Simpan</button></div>
+        <div class="row-btn"><span class="muted small">${mineB ? 'Dihitung dari semua pengeluaran Anda bulan terpilih (rekening pribadi maupun keluarga). Hanya Anda yang melihatnya.' : 'Dihitung dari transaksi yang dibagikan ke keluarga pada bulan terpilih. Pengeluaran dari rekening pribadi tidak ikut.'}</span><button class="btn-primary">Simpan</button></div>
       </form>
-      ${S.budgets.length ? `<div class="card pad"><div class="row-btn"><span class="muted">Total terpakai bulan ini</span><b>${rp(totS)} <span class="muted">dari ${rp(totB)}</span></b></div></div>` : ''}
+      ${bds.length ? `<div class="card pad"><div class="row-btn"><span class="muted">Total terpakai bulan ini</span><b>${rp(totS)} <span class="muted">dari ${rp(totB)}</span></b></div></div>` : ''}
       ${rows || '<div class="card pad"><p class="muted" style="margin:0">Belum ada anggaran. Pilih kategori dan isi batas di atas.</p></div>'}`;
   }
   $('#page').innerHTML = `<div class="page">${head('Anggaran', 'pie')}${body}</div>`;
@@ -1259,10 +1264,17 @@ async function savePhoto(dataUrl) {
 
 async function saveBudget(f) {
   if (num(f.amount.value) < 1) return toast('Isi batas anggarannya dulu');
-  const { error } = await sb.from('budgets').upsert(
-    { family_id: famId(), category: f.category.value, amount: num(f.amount.value) },
-    { onConflict: 'family_id,category' });
-  if (error) return toast(error.message);
+  const mineB = S.scope === 'mine';
+  const cat = f.category.value, amount = num(f.amount.value);
+  const old = scopeBudgets().find((b) => b.category === cat);
+  let error;
+  if (old) ({ error } = await sb.from('budgets').update({ amount }).eq('id', old.id));
+  else {
+    const row = { family_id: famId(), category: cat, amount };
+    if (mineB) row.owner_id = myId();                  // anggaran keluarga tidak membawa owner_id
+    ({ error } = await sb.from('budgets').insert(row));
+  }
+  if (error) return toast(/owner_id|unique|duplicate/i.test(error.message) ? 'Jalankan update-anggaran-pribadi.sql di Supabase dulu (lihat panduan).' : error.message);
   toast('Anggaran disimpan');
   await refresh();
 }
@@ -1293,12 +1305,12 @@ function reportData(ym) {
   const months = [];
   for (let i = 5; i >= 0; i--) { const m = ymAdd(ym, -i); const x = monthStats(list, m); months.push({ label: BULAN[+m.slice(5) - 1], income: x.income, expense: x.expense, current: m === ym }); }
   let budgets = [], budgetNote = '';
-  if (S.scope === 'mine') budgetNote = 'Anggaran berlaku untuk keluarga, lihat pada laporan Keluarga.';
-  else {
+  {
     const sp = {};
-    S.txns.filter((t) => t.visibility === 'shared' && t.status === 'ok' && t.txn_date.startsWith(ym) && isSpend(t))
+    budgetBase().filter((t) => t.status === 'ok' && t.txn_date.startsWith(ym) && isSpend(t))
       .forEach((t) => { const c = t.category || 'Lainnya'; sp[c] = (sp[c] || 0) + Number(t.amount); });
-    budgets = S.budgets.map((b) => ({ category: b.category, amount: Number(b.amount), spent: sp[b.category] || 0 }));
+    budgets = scopeBudgets().map((b) => ({ category: b.category, amount: Number(b.amount), spent: sp[b.category] || 0 }));
+    budgetNote = S.scope === 'mine' ? 'Anggaran pribadi, dihitung dari semua pengeluaran Anda.' : 'Anggaran keluarga, dihitung dari transaksi bersama.';
   }
   const inMonth = list.filter((t) => t.txn_date.startsWith(ym) && t.status === 'ok');
   const counted = inMonth.filter((t) => t.type === 'income' || isSpend(t)).sort((a, b) => (a.txn_date < b.txn_date ? 1 : a.txn_date > b.txn_date ? -1 : 0));
