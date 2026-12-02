@@ -225,6 +225,8 @@ const scopeAccounts = () => S.scope === 'mine'
   ? S.accounts.filter(isMine)
   : S.accounts.filter(isFamilyAcc);
 
+// transaksi email hanya perlu dicek kalau aturan otomatis tidak menemukan kategori (jatuh ke 'Lainnya')
+const needsRv = (t) => !!t.needs_review && (!t.category || t.category === 'Lainnya');
 const isSpend = (t) => t.type === 'expense' || (t.type === 'withdrawal' && !t.to_account_id);
 function monthStats(list, ym = S.month) {
   const m = list.filter((t) => t.txn_date.startsWith(ym) && t.status === 'ok');
@@ -384,7 +386,7 @@ function scopeHtml() {
 
 function render() {
   const pend = S.txns.filter((t) => t.status === 'pending' && t.owner_id === myId());
-  const review = S.txns.filter((t) => t.needs_review && t.owner_id === myId());
+  const review = S.txns.filter((t) => needsRv(t) && t.owner_id === myId());
 
   $('#nav').innerHTML = NAV.map(([v, l, i]) =>
     `<button class="nav ${S.view === v ? 'active' : ''}" data-view="${v}">${ic(i)}<span>${l}</span></button>`).join('');
@@ -556,7 +558,7 @@ function miItem(t) {
   const v = txView(t);
   const [i, fg, bg] = catStyle(v.cat);
   const other = t.owner_id !== myId() ? ` · ${esc(memberName(t.owner_id))}` : '';
-  const rev = !!t.needs_review && t.owner_id === myId();
+  const rev = needsRv(t) && t.owner_id === myId();
   const own = t.owner_id === myId() && !v.pend && !rev;
   const act = v.pend
     ? `<button class="pill" data-classify="${t.id}">Catat</button>`
@@ -662,7 +664,7 @@ function filteredTxns() {
   if (f.kind === 'income') list = list.filter((t) => t.type === 'income');
   else if (f.kind === 'expense') list = list.filter(isSpend);
   else if (f.kind === 'withdraw') list = list.filter((t) => t.type === 'withdrawal');
-  else if (f.kind === 'pending') list = list.filter((t) => t.status === 'pending' || t.needs_review);
+  else if (f.kind === 'pending') list = list.filter((t) => t.status === 'pending' || needsRv(t));
   return list;
 }
 
@@ -736,7 +738,7 @@ function updateTxnArea() {
       <td><span class="acc-c">${ic(acc ? KIND_IC[acc.kind] : 'bank')}${esc(accName(t.account_id))}</span></td>
       <td class="r"><span class="amt ${v.cls}">${v.amount}</span></td>
       <td>${labelChip(t, v)}</td>
-      <td class="act">${v.pend ? `<button class="pill" data-classify="${t.id}">Catat</button>` : (t.needs_review && mine) ? `<button class="pill rv-btn" data-review="${t.id}">Kategorikan</button>`
+      <td class="act">${v.pend ? `<button class="pill" data-classify="${t.id}">Catat</button>` : (needsRv(t) && mine) ? `<button class="pill rv-btn" data-review="${t.id}">Kategorikan</button>`
         : mine ? `<span class="rowbtns"><button type="button" class="rowbtn" data-edit="${t.id}" aria-label="Ubah" title="Ubah">${ic('pencil')}</button><button type="button" class="rowbtn del" data-delrow="${t.id}" aria-label="Hapus" title="Hapus">${ic('close')}</button></span>` : ''}</td>
     </tr>`;
   }).join('');
@@ -1052,7 +1054,7 @@ function openEdit(id) {
   f.visibility.value = t.visibility;
   f.visibility.disabled = !!(acc && isFamilyAcc(acc));
   $('#edit-info').textContent = `${rp(t.amount)} · ${accName(t.account_id)}`;
-  $('#dlg-edit h3').textContent = t.needs_review ? 'Kategorikan transaksi' : 'Ubah Transaksi';
+  $('#dlg-edit h3').textContent = needsRv(t) ? 'Kategorikan transaksi' : 'Ubah Transaksi';
   $('#dlg-edit').showModal();
 }
 
@@ -1070,7 +1072,7 @@ async function saveEdit(f) {
   const { error } = await sb.from('transactions').update(upd).eq('id', t.id);
   if (error) return toast(error.message);
   $('#dlg-edit').close();
-  toast(t.needs_review ? 'Kategori disimpan' : 'Tersimpan');
+  toast(needsRv(t) ? 'Kategori disimpan' : 'Tersimpan');
   await refresh();
 }
 
@@ -1440,7 +1442,7 @@ document.addEventListener('click', async (e) => {
   if (cls) return cls.closest('dialog').close();
   if (t.closest('#btn-bell')) {
     const p = S.txns.find((x) => x.status === 'pending' && x.owner_id === myId());
-    const r = S.txns.find((x) => x.needs_review && x.owner_id === myId());
+    const r = S.txns.find((x) => needsRv(x) && x.owner_id === myId());
     if (p) return openWithdraw(p.id);
     return r ? openEdit(r.id) : toast('Tidak ada pengingat baru');
   }
