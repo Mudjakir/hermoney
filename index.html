@@ -19,7 +19,7 @@
 <script>
 (function(){try{var m=localStorage.getItem('hm_theme')||'auto';var d=m==='dark'||(m==='auto'&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}try{var z=parseInt(localStorage.getItem('hm_zoom'),10);if(z>=40&&z<=150)document.documentElement.style.zoom=z/100;}catch(e){}})();
 </script>
-<link rel="stylesheet" href="style.css?v=20">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 
@@ -166,6 +166,25 @@
     <div class="row-btn"><span class="muted small">Cocokkan dengan saldo di m-banking. Transaksi yang sudah tercatat tetap dihitung.</span><button class="btn-primary">Simpan saldo</button></div>
   </form>
 </dialog>
+<dialog id="dlg-goal">
+  <form id="form-goal">
+    <div class="dlg-h"><h3 id="goal-title">Tujuan tabungan baru</h3><button type="button" class="x" data-close aria-label="Tutup">✕</button></div>
+    <input type="hidden" name="goalId">
+    <label class="fld">Nama tujuan <input class="inp" name="name" maxlength="80" placeholder="Misal: Liburan, Dana darurat" required></label>
+    <label class="fld">Target (Rp) <input class="inp" name="amount" type="text" inputmode="numeric" autocomplete="off" data-money required></label>
+    <label class="fld">Tanggal target <input class="inp" name="date" type="date" required></label>
+    <label class="fld">Siapa yang melihat
+      <select class="inp" name="vis"><option value="private">Pribadi (hanya saya)</option><option value="family">Keluarga (saya dan pasangan)</option></select></label>
+    <label class="fld">Rekening penyimpanan <select class="inp" name="account"></select></label>
+    <p class="muted small hidden" id="goal-lock" style="margin:0">Rekening tidak bisa diganti karena tujuan ini sudah punya catatan.</p>
+    <label class="fld">Link produk (opsional) <input class="inp" name="url" type="url" inputmode="url" placeholder="https://..."></label>
+    <div class="row-btn"><span class="muted small">Tujuan keluarga hanya bisa memakai rekening keluarga. Meowney tidak memindahkan uang; Anda transfer sendiri di bank.</span><button class="btn-primary">Simpan</button></div>
+    <div id="goal-extra" class="row-btn hidden">
+      <button type="button" class="btn-ghost small" data-goal-arch>Arsipkan</button>
+      <button type="button" class="btn-danger small" data-goal-del>Hapus tujuan</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="dlg-edit">
   <form id="form-edit">
     <div class="dlg-h"><h3>Ubah Transaksi</h3><button type="button" class="x" data-close aria-label="Tutup">✕</button></div>
@@ -202,6 +221,6 @@
   </div>
 </dialog>
 <div id="toast"></div>
-<script type="module" src="app.js?v=30"></script>
+<script type="module" src="app.js?v=31"></script>
 </body>
 </html>

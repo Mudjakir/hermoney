@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=2';
+import { PAYDAY, isSalary, progress, recommend, candidates, sharedMatches, validUrl, localDate } from './tabungan.js?v=1';
 
 if (/TEMPEL|GANTI/.test(SUPABASE_URL + SUPABASE_ANON_KEY)) {
   document.body.innerHTML =
@@ -60,6 +61,7 @@ const NAV = [
   ['transaksi', 'Transaksi', 'sliders'],
   ['rekening', 'Rekening', 'wallet'],
   ['anggaran', 'Anggaran', 'pie'],
+  ['tabungan', 'Tabungan', 'heart'],
   ['laporan', 'Laporan', 'chart'],
   ['pengaturan', 'Pengaturan', 'gear'],
 ];
@@ -122,8 +124,8 @@ const loadHide = () => { try { return localStorage.getItem('hm_hide') === '1'; }
 
 const S = {
   user: null, profile: null, family: null,
-  accounts: [], txns: [], rules: [], members: [], budgets: [], budgetsOk: true,
-  scope: 'family', view: (['dashboard', 'transaksi', 'laporan', 'anggaran', 'rekening', 'pengaturan'].includes((location.hash || '').slice(1)) ? location.hash.slice(1) : 'dashboard'), month: nowKey(), page: 1,
+  accounts: [], txns: [], rules: [], members: [], budgets: [], budgetsOk: true, goals: [], sentries: [], savingsOk: true,
+  scope: 'family', view: (['dashboard', 'transaksi', 'laporan', 'anggaran', 'tabungan', 'rekening', 'pengaturan'].includes((location.hash || '').slice(1)) ? location.hash.slice(1) : 'dashboard'), month: nowKey(), page: 1,
   sel: new Set(), pageOwnIds: [],
   f: { q: '', range: 'month', cat: '', acc: '', kind: '' },
   hide: loadHide(),
@@ -280,7 +282,7 @@ function saveSnap() {
   if (!S.profile || S.offline) return;
   lsSet(SNAP_KEY, { uid: S.user.id, email: S.user.email, at: Date.now(), profile: S.profile, accounts: S.accounts,
     txns: S.txns.filter((t) => !t._queued), rules: S.rules, members: S.members, family: S.family, budgets: S.budgets,
-    cats: S.cats, budgetsOk: S.budgetsOk, catsOk: S.catsOk });
+    cats: S.cats, budgetsOk: S.budgetsOk, catsOk: S.catsOk, goals: S.goals, sentries: S.sentries, savingsOk: S.savingsOk });
 }
 function loadSnap() { const s = lsGet(SNAP_KEY, null); return s && s.uid && s.profile ? s : null; }
 function applyQueued() {
@@ -291,7 +293,7 @@ function applyQueued() {
 function bootOffline(snap) {
   S.user = { id: snap.uid, email: snap.email };
   Object.assign(S, { profile: snap.profile, accounts: snap.accounts, txns: snap.txns, rules: snap.rules, members: snap.members,
-    family: snap.family, budgets: snap.budgets, cats: snap.cats || [], budgetsOk: snap.budgetsOk, catsOk: snap.catsOk, offline: true });
+    family: snap.family, budgets: snap.budgets, cats: snap.cats || [], budgetsOk: snap.budgetsOk, catsOk: snap.catsOk, goals: snap.goals || [], sentries: snap.sentries || [], savingsOk: snap.savingsOk !== false, offline: true });
   applyQueued();
   show('auth', 0); show('onboard', 0); show('app', 1);
   S.sel.clear();
@@ -336,7 +338,7 @@ async function route(session) {
 }
 
 async function refresh() {
-  const [a, t, r, m, f, b, cg] = await Promise.all([
+  const [a, t, r, m, f, b, cg, sg, se] = await Promise.all([
     sb.from('accounts').select('*').order('created_at'),
     sb.from('transactions').select('*').order('txn_date', { ascending: false }).order('created_at', { ascending: false }),
     sb.from('rules').select('*'),
@@ -344,6 +346,8 @@ async function refresh() {
     sb.from('families').select('*').eq('id', famId()).single(),
     sb.from('budgets').select('*'),
     sb.from('categories').select('*').order('created_at'),
+    sb.from('savings_goals').select('*').order('created_at'),
+    sb.from('savings_entries').select('*').order('created_at', { ascending: false }),
   ]);
   const err = [a, t, r, m, f].find((x) => x.error);
   if (err) {
@@ -358,6 +362,8 @@ async function refresh() {
   S.budgetsOk = !b.error;
   S.catsOk = !cg.error;
   S.cats = cg.data || [];
+  S.savingsOk = !sg.error && !se.error;
+  S.goals = sg.data || []; S.sentries = se.data || [];
   Object.assign(S, { accounts: a.data, txns: t.data, rules: r.data, members: m.data, family: f.data, budgets: b.data || [] });
   S.sel.clear();
   saveSnap();
@@ -432,7 +438,7 @@ function render() {
 
   ({
     dashboard: renderDashboard, transaksi: renderTransaksi, rekening: renderRekening,
-    anggaran: renderAnggaran, laporan: renderLaporan, pengaturan: renderPengaturan,
+    anggaran: renderAnggaran, tabungan: renderTabungan, laporan: renderLaporan, pengaturan: renderPengaturan,
   })[S.view]();
 }
 
@@ -835,6 +841,167 @@ function renderAnggaran() {
   $('#page').innerHTML = `<div class="page">${head('Anggaran', 'pie')}${body}</div>`;
 }
 
+// ================= Tabungan (Smart Savings) =================
+// Privasi dijaga di database (RLS). Di sini hanya tampilan: S.goals sudah berisi tujuan yang BOLEH dilihat pengguna ini.
+const goalsInScope = () => S.goals.filter((g) => !g.archived && (S.scope === 'mine'
+  ? g.owner_id === myId() && g.visibility === 'private'
+  : g.visibility === 'family'));
+const goalEntries = (g) => S.sentries.filter((e) => e.goal_id === g.id);
+// tujuan keluarga memakai jadwal gajian keluarga; tujuan pribadi hanya bila akun ini pernah menerima gaji
+const usesPayday = (g) => g.visibility === 'family' || S.txns.some((t) => t.owner_id === myId() && isSalary(t));
+
+function svRecText(r, g) {
+  const tgl = fmtDate(g.target_date);
+  if (r.state === 'reached') return 'Target tercapai. Selamat! 🎉';
+  if (r.state === 'overdue') return `Tanggal target (${tgl}) sudah lewat dan masih kurang ${rp(r.remaining)}. Anda bisa mengubah tanggal targetnya kapan saja.`;
+  if (r.state === 'nopayday') return 'Belum ada jadwal gajian untuk akun ini, jadi saran nominal belum bisa dihitung. Tujuan tetap bisa dipantau.';
+  if (r.state === 'nopaydayleft') return `Tidak ada gajian tersisa sebelum ${tgl}. Anda bisa mengubah tanggal targetnya.`;
+  return `Saran: sisihkan sekitar <b>${rp(r.amount)}</b> tiap gajian (tanggal ${PAYDAY}), ${r.paydays} gajian lagi sampai ${tgl}. Transfer dilakukan sendiri di bank. Meowney tidak memindahkan uang.`;
+}
+
+function svCandHtml(c, g, nGoals) {
+  const t = c.txn, dep = c.kind === 'deposit';
+  const notes = [
+    c.internal ? 'Transfer antar rekening sendiri' : (t.source === 'email' ? 'Dari email bank' : 'Dicatat manual'),
+    c.uncertain ? 'data email belum Anda tinjau' : '',
+    c.maybeDup ? 'ada transaksi lain dengan nominal dan tanggal sama, periksa dulu' : '',
+    nGoals > 1 ? `cocok dengan ${nGoals} tujuan, pilih yang benar` : '',
+  ].filter(Boolean).join(' · ');
+  return `<div class="sv-cand">
+    <div><b>${dep ? 'Setoran' : 'Penarikan'} ${money(t.amount)}</b> <span class="muted small">· ${fmtDate(t.txn_date)}${t.description ? ' · ' + esc(t.description) : ''}</span>
+      <div class="muted small">${dep ? 'Masukkan ke tujuan ini?' : 'Kurangi progres tujuan ini?'} ${esc(notes)}.</div></div>
+    <div class="sv-btns"><button type="button" class="btn-ghost small" data-sv-no="${g.id}|${t.id}">Bukan</button>
+      <button type="button" class="btn-primary sm" data-sv-ok="${g.id}|${t.id}">${dep ? 'Ya, catat' : 'Ya, kurangi'}</button></div>
+  </div>`;
+}
+
+function renderTabungan() {
+  let body;
+  if (!S.savingsOk) {
+    body = `<div class="notice"><b>Menu Tabungan perlu satu langkah tambahan (hanya sekali).</b><br>
+      Buka Supabase &gt; SQL Editor, tempel isi file <b>update-tabungan.sql</b>, lalu klik Run. Setelah itu muat ulang halaman ini.</div>`;
+  } else {
+    const mineS = S.scope === 'mine', t0 = today(), gs = goalsInScope();
+    const allActive = S.goals.filter((g) => !g.archived);
+    const cards = gs.map((g) => {
+      const ents = goalEntries(g), r = recommend(g, ents, t0, S.txns, usesPayday(g));
+      const pct = Math.min(100, Math.round((r.done / r.target) * 100));
+      const cands = candidates(g, S.sentries, S.txns, myId(), t0);
+      const owner = g.owner_id === myId();
+      const hist = [...ents].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+      return `<div class="card pad stack sv-card">
+        <div class="bar-top"><span class="mi-ic ic-blue">${ic('heart')}</span><span class="nm">${esc(g.name)}</span>
+          ${owner ? `<button class="dots" data-goal-edit="${g.id}" aria-label="Ubah tujuan">${ic('pencil')}</button>` : ''}</div>
+        <small class="muted">Rekening: ${esc(accName(g.account_id))} · Target ${fmtDate(g.target_date)}${!mineS && !owner ? ' · dibuat ' + esc(memberName(g.owner_id)) : ''}
+          ${g.product_url && validUrl(g.product_url) ? ` · <a class="link" href="${esc(g.product_url)}" target="_blank" rel="noopener noreferrer">Lihat produk</a>` : ''}</small>
+        <div class="row-btn"><span>${money(r.done)} <span class="muted">dari ${rp(r.target)}</span></span><b style="color:#2563eb">${pct}%</b></div>
+        <div class="bar prog-wrap"><i style="width:${pct}%;background:#2563eb"></i></div>
+        <small class="muted">${r.remaining > 0 ? `Sisa ${money(r.remaining)}` : 'Tidak ada sisa'}</small>
+        <div class="sv-rec">${svRecText(r, g)}</div>
+        ${cands.slice(0, 5).map((c) => svCandHtml(c, g, sharedMatches(allActive, c.txn.id, S.sentries, S.txns, myId(), t0).length)).join('')}
+        ${cands.length > 5 ? `<small class="muted">Dan ${cands.length - 5} transaksi lain menunggu ditinjau.</small>` : ''}
+        <details class="sv-hist"><summary>Riwayat (${hist.length})</summary>
+          ${hist.length ? hist.map((e) => `<div class="sv-row"><span>${fmtDate(e.txn_date)} · ${e.kind === 'deposit' ? 'Setoran' : 'Penarikan'} ${money(e.amount)}
+              <span class="chip ${e.status === 'confirmed' ? 'fam' : 'pri'}">${{ confirmed: 'Dicatat', rejected: 'Bukan tabungan', voided: 'Dibatalkan' }[e.status]}</span>
+              ${e.owner_id !== myId() ? `<span class="muted small"> oleh ${esc(memberName(e.owner_id))}</span>` : ''}</span>
+              ${e.status === 'confirmed' && e.owner_id === myId() ? `<button type="button" class="btn-ghost small" data-sv-void="${e.id}">Batalkan</button>` : ''}</div>`).join('')
+            : '<small class="muted">Belum ada catatan.</small>'}
+        </details>
+      </div>`;
+    }).join('');
+    body = `<div class="card pad row-btn">
+        <span class="muted small">${mineS ? 'Tujuan pribadi, hanya terlihat oleh Anda.' : 'Tujuan keluarga terlihat oleh Anda dan pasangan, dan hanya memakai rekening keluarga.'} Transfer ke tabungan selalu Anda lakukan sendiri di bank.</span>
+        <button class="btn-primary" data-goal-new>${ic('plus')}Tujuan baru</button></div>
+      ${cards || '<div class="card pad"><p class="muted" style="margin:0">Belum ada tujuan tabungan. Ketuk "Tujuan baru" untuk memulai.</p></div>'}`;
+  }
+  $('#page').innerHTML = `<div class="page">${head('Tabungan', 'heart')}${body}</div>`;
+}
+
+function fillGoalAccounts(sel, keep) {
+  const f = $('#form-goal'), fam = f.vis.value === 'family';
+  let list = S.accounts.filter((a) => (fam ? isFamilyAcc(a) : (isMine(a) || isFamilyAcc(a))));
+  const cur = sel && S.accounts.find((a) => a.id === sel);
+  if (keep && cur && !list.includes(cur)) list = [cur, ...list];
+  f.account.innerHTML = list.map((a) => `<option value="${a.id}">${esc(a.name)} · ${a.owner_id ? 'Pribadi' : 'Keluarga'}</option>`).join('');
+  if (sel && list.some((a) => a.id === sel)) f.account.value = sel;
+}
+
+function openGoal(id) {
+  const f = $('#form-goal'), g = id ? S.goals.find((x) => x.id === id) : null;
+  f.reset();
+  f.goalId.value = g ? g.id : '';
+  $('#goal-title').textContent = g ? 'Ubah tujuan' : 'Tujuan tabungan baru';
+  f.name.value = g ? g.name : '';
+  f.url.value = g?.product_url || '';
+  f.amount.value = g ? fmtNum(g.target_amount) : '';
+  f.date.value = g ? g.target_date : '';
+  f.date.min = g ? '' : today();
+  f.vis.value = g ? g.visibility : (S.scope === 'mine' ? 'private' : 'family');
+  const locked = !!(g && goalEntries(g).length);
+  fillGoalAccounts(g?.account_id, locked);
+  f.account.disabled = locked;
+  $('#goal-lock').classList.toggle('hidden', !locked);
+  $('#goal-extra').classList.toggle('hidden', !g);
+  $('#dlg-goal').showModal();
+}
+
+async function saveGoal(f) {
+  const id = f.goalId.value, old = id ? S.goals.find((x) => x.id === id) : null;
+  const name = f.name.value.trim(), url = f.url.value.trim(), amount = num(f.amount.value);
+  const date = f.date.value, accId = f.account.value, vis = f.vis.value;
+  if (!name) return toast('Isi nama tujuannya dulu');
+  if (amount < 1) return toast('Isi nominal targetnya dulu');
+  if (!date) return toast('Pilih tanggal targetnya');
+  if (!old && date < today()) return toast('Tanggal target harus hari ini atau sesudahnya');
+  if (!validUrl(url)) return toast('Link produk harus diawali http:// atau https://');
+  const acc = S.accounts.find((a) => a.id === accId);
+  if (!acc) return toast('Pilih rekening penyimpanan');
+  if (vis === 'family' && acc.owner_id) return toast('Tujuan keluarga hanya bisa memakai rekening keluarga');
+  if (old && old.visibility === 'private' && vis === 'family'
+    && !(await askConfirm('Nama, target, progres, dan riwayat tujuan ini akan terlihat oleh pasangan Anda.', 'Bagikan ke keluarga', 'Jadikan tujuan keluarga?'))) return;
+  if (old && old.visibility === 'family' && vis === 'private') {
+    if (S.sentries.some((e) => e.goal_id === old.id && e.owner_id !== myId())) return toast('Pasangan sudah punya catatan di tujuan ini, jadi tidak bisa dijadikan pribadi.');
+    if (!(await askConfirm('Pasangan tidak akan melihat tujuan ini lagi.', 'Jadikan pribadi', 'Jadikan tujuan pribadi?'))) return;
+  }
+  const fields = { name, product_url: url || null, target_amount: amount, target_date: date, account_id: accId, visibility: vis };
+  const { error } = old
+    ? await sb.from('savings_goals').update({ ...fields, updated_at: new Date().toISOString() }).eq('id', old.id)
+    : await sb.from('savings_goals').insert({ ...fields, family_id: famId(), owner_id: myId() });
+  if (error) return toast(/row-level|policy/i.test(error.message) ? 'Rekening itu tidak bisa dipakai untuk tujuan ini.' : error.message);
+  $('#dlg-goal').close();
+  toast(old ? 'Tujuan disimpan' : 'Tujuan dibuat');
+  await refresh();
+}
+
+async function svDecide(goalId, txnId, accept) {
+  if (S.offline || !navigator.onLine) return toast('Butuh internet untuk mengonfirmasi tabungan.');
+  const g = S.goals.find((x) => x.id === goalId);
+  const c = g && candidates(g, S.sentries, S.txns, myId(), today()).find((x) => x.txn.id === txnId);
+  if (!c) { toast('Transaksi ini sudah diproses.'); return refresh(); }
+  const t = c.txn;
+  if (accept && c.kind === 'withdrawal'
+    && !(await askConfirm(`Progres "${g.name}" akan berkurang ${rp(t.amount)}.`, 'Kurangi progres', 'Kurangi tabungan?'))) return;
+  if (accept && c.maybeDup
+    && !(await askConfirm('Ada transaksi lain dengan nominal dan tanggal yang sama. Pastikan ini bukan transaksi yang sama, supaya tidak terhitung dua kali.', 'Tetap catat', 'Mungkin tercatat ganda'))) return;
+  const { error } = await sb.from('savings_entries').insert({
+    goal_id: g.id, family_id: famId(), owner_id: myId(), kind: c.kind, amount: Number(t.amount),
+    txn_id: t.id, txn_date: t.txn_date, status: accept ? 'confirmed' : 'rejected',
+  });
+  if (error) { toast(error.code === '23505' ? 'Transaksi ini sudah dialokasikan (mungkin dari perangkat lain).' : error.message); return refresh(); }
+  toast(accept ? (c.kind === 'deposit' ? 'Setoran dicatat' : 'Penarikan dicatat') : 'Oke, tidak dicatat ke tabungan');
+  await refresh();
+}
+
+async function svVoid(id) {
+  if (S.offline || !navigator.onLine) return toast('Butuh internet untuk membatalkan catatan.');
+  if (!(await askConfirm('Pembatalan tetap tercatat di riwayat, dan progres dihitung ulang.', 'Batalkan catatan', 'Batalkan catatan ini?'))) return;
+  const { error } = await sb.from('savings_entries').update({ status: 'voided', voided_at: new Date().toISOString(), voided_by: myId() })
+    .eq('id', id).eq('status', 'confirmed');
+  if (error) return toast(error.message);
+  toast('Catatan dibatalkan');
+  await refresh();
+}
+
 // ================= Laporan =================
 function renderLaporan() {
   const list = scoped();
@@ -896,6 +1063,7 @@ function renderPengaturan() {
     <div class="card pad list">
       <button type="button" class="set-link" data-view="rekening"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Rekening &amp; Tabungan</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-view="anggaran"><span class="mi-ic ic-blue">${ic('pie')}</span><span class="sl-t"><b>Anggaran</b></span>${ic('chevR')}</button>
+      <button type="button" class="set-link" data-view="tabungan"><span class="mi-ic ic-blue">${ic('heart')}</span><span class="sl-t"><b>Tabungan</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="theme"><span class="mi-ic ic-blue">${ic('moon')}</span><span class="sl-t"><b>Tampilan</b></span><span class="sl-v">${{ auto: 'Otomatis', light: 'Terang', dark: 'Gelap' }[getMode()]}</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="round"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Pembulatan saldo</b></span><span class="sl-v">${{ 1: 'Tepat', 1000: 'Ribuan', 10000: 'Puluhan ribu', 100000: 'Ratusan ribu' }[getRound()]}</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-push-toggle><span class="mi-ic ic-blue">${ic('bell')}</span><span class="sl-t"><b>Notifikasi</b></span><span class="sl-v">${S.pushLabel || '…'}</span>${ic('chevR')}</button>
@@ -1437,6 +1605,27 @@ document.addEventListener('click', async (e) => {
     $('#dlg-edit').close();
     return deleteTxns([id]);
   }
+  if (t.closest('[data-goal-new]')) return openGoal();
+  const ge = t.closest('[data-goal-edit]');
+  if (ge) return openGoal(ge.dataset.goalEdit);
+  const svOk = t.closest('[data-sv-ok]'), svNo = t.closest('[data-sv-no]');
+  if (svOk || svNo) { const [gid, tid] = (svOk || svNo).dataset[svOk ? 'svOk' : 'svNo'].split('|'); return svDecide(gid, tid, !!svOk); }
+  const svV = t.closest('[data-sv-void]');
+  if (svV) return svVoid(svV.dataset.svVoid);
+  if (t.closest('[data-goal-arch]')) {
+    const id = $('#form-goal').goalId.value; $('#dlg-goal').close();
+    if (!id || !(await askConfirm('Tujuan disembunyikan dari daftar. Riwayatnya tetap tersimpan.', 'Arsipkan', 'Arsipkan tujuan?'))) return;
+    const { error } = await sb.from('savings_goals').update({ archived: true, updated_at: new Date().toISOString() }).eq('id', id);
+    if (error) return toast(error.message);
+    toast('Tujuan diarsipkan'); return refresh();
+  }
+  if (t.closest('[data-goal-del]')) {
+    const id = $('#form-goal').goalId.value; $('#dlg-goal').close();
+    if (!id || !(await askConfirm('Tujuan beserta seluruh riwayatnya dihapus permanen.', 'Hapus', 'Hapus tujuan?'))) return;
+    const { error } = await sb.from('savings_goals').delete().eq('id', id);
+    if (error) return toast(error.message);
+    toast('Tujuan dihapus'); return refresh();
+  }
   const db = t.closest('[data-delbudget]');
   if (db) {
     if (!(await askConfirm('Batas anggaran kategori ini akan dihapus.', 'Hapus', 'Hapus anggaran?'))) return;
@@ -1539,6 +1728,12 @@ document.addEventListener('submit', async (e) => {
   else if (id === 'form-bal') await saveBal(f);
   else if (id === 'form-cat') await saveCat(f);
   else if (id === 'form-budget') await saveBudget(f);
+  else if (id === 'form-goal') await saveGoal(f);
+});
+
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.name === 'vis' && t.closest && t.closest('#form-goal')) fillGoalAccounts($('#form-goal').account.value, !!$('#form-goal').account.disabled);
 });
 
 document.addEventListener('input', (e) => {
