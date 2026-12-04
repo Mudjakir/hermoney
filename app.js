@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=2';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=3';
 import { PAYDAY, isSalary, progress, recommend, candidates, sharedMatches, validUrl, localDate } from './tabungan.js?v=1';
 
 if (/TEMPEL|GANTI/.test(SUPABASE_URL + SUPABASE_ANON_KEY)) {
@@ -363,6 +363,7 @@ async function refresh() {
   S.catsOk = !cg.error;
   S.cats = cg.data || [];
   S.savingsOk = !sg.error && !se.error;
+  S.savingsErr = (sg.error || se.error || {}).message || '';
   S.goals = sg.data || []; S.sentries = se.data || [];
   Object.assign(S, { accounts: a.data, txns: t.data, rules: r.data, members: m.data, family: f.data, budgets: b.data || [] });
   S.sel.clear();
@@ -879,7 +880,8 @@ function renderTabungan() {
   let body;
   if (!S.savingsOk) {
     body = `<div class="notice"><b>Menu Tabungan perlu satu langkah tambahan (hanya sekali).</b><br>
-      Buka Supabase &gt; SQL Editor, tempel isi file <b>update-tabungan.sql</b>, lalu klik Run. Setelah itu muat ulang halaman ini.</div>`;
+      Buka Supabase &gt; SQL Editor, tempel isi file <b>update-tabungan.sql</b>, lalu klik Run. Setelah itu muat ulang halaman ini.
+      ${S.savingsErr ? `<br><small class="muted">Pesan teknis: ${esc(S.savingsErr)}</small>` : ''}</div>`;
   } else {
     const mineS = S.scope === 'mine', t0 = today(), gs = goalsInScope();
     const allActive = S.goals.filter((g) => !g.archived);
