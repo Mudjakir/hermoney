@@ -185,11 +185,21 @@ const initial = (s) => (String(s || '?').trim()[0] || '?').toUpperCase();
 const wordHit = (t, k) => new RegExp('(^|[^a-z0-9])' + String(k).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(t);
 function guess(text) {
   const t = (text || '').toLowerCase();
-  const hit = S.rules.filter((r) => wordHit(t, r.keyword)).sort((a, b) => b.keyword.length - a.keyword.length)[0];
-  return hit ? hit.category : 'Lainnya';
+  // kata kunci terpanjang menang; bila sama panjang, aturan milik keluarga mengalahkan aturan bawaan
+  const hit = S.rules.filter((r) => wordHit(t, r.keyword))
+    .sort((a, b) => (b.keyword.length - a.keyword.length) || ((b.family_id ? 1 : 0) - (a.family_id ? 1 : 0)))[0];
+  if (!hit) return 'Lainnya';
+  // kategori yang sudah dihapus/diganti nama tidak boleh dipakai lagi
+  if (S.catsSeeded && ![...catList('expense'), ...catList('income')].includes(hit.category)) return 'Lainnya';
+  return hit.category;
 }
 // kategori bawaan + kategori buatan keluarga (disisipkan sebelum 'Lainnya' / 'Pemasukan Lain')
 function catList(type) {
+  if (S.catsSeeded) {   // semua kategori (bawaan + buatan sendiri) sudah ada di tabel categories
+    const kind = type === 'income' ? 'income' : 'expense', last = kind === 'income' ? 'Pemasukan Lain' : 'Lainnya';
+    return [...(S.cats || []).filter((c) => c.kind === kind && c.name !== last)
+      .sort((a, b) => ((a.created_at || '9') < (b.created_at || '9') ? -1 : 1)).map((c) => c.name), last];
+  }
   const base = type === 'income' ? CAT_IN : CAT_OUT, last = base[base.length - 1];
   const mine = (S.cats || []).filter((c) => c.kind === (type === 'income' ? 'income' : 'expense')).map((c) => c.name);
   return [...base.slice(0, -1), ...mine.filter((n) => !base.includes(n)), last];
@@ -362,6 +372,12 @@ async function refresh() {
   S.budgetsOk = !b.error;
   S.catsOk = !cg.error;
   S.cats = cg.data || [];
+  S.catsSeeded = S.catsOk && !!(f.data && f.data.cats_seeded);
+  if (S.catsOk && f.data && f.data.cats_seeded === false && !S._seedTried) {   // keluarga baru: salin kategori bawaan sekali
+    S._seedTried = true;
+    const sr = await sb.rpc('seed_categories');
+    if (!sr.error) return refresh();
+  }
   S.savingsOk = !sg.error && !se.error;
   S.savingsErr = (sg.error || se.error || {}).message || '';
   S.goals = sg.data || []; S.sentries = se.data || [];
@@ -842,6 +858,62 @@ function renderAnggaran() {
   $('#page').innerHTML = `<div class="page">${head('Anggaran', 'pie')}${body}</div>`;
 }
 
+// ================= Kelola kategori (ubah nama / hapus) =================
+const CAT_LOCKED = ['Gaji', 'Lainnya', 'Pemasukan Lain'];   // dipakai logika aplikasi, tidak boleh diubah/dihapus
+
+function openCatMgr() {
+  const box = $('#catmgr-list');
+  if (!S.catsSeeded) {
+    box.innerHTML = `<div class="notice"><b>Perlu satu langkah tambahan (hanya sekali).</b><br>Buka Supabase &gt; SQL Editor, tempel isi file <b>update-kategori-kelola.sql</b>, lalu klik Run. Setelah itu muat ulang aplikasi.</div>`;
+  } else {
+    const sec = (title, type) => `<div class="cm-h">${title}</div>` + catList(type).map((n) => {
+      const [i, fg, bg] = CAT[n] || customCat(n);
+      return `<div class="cm-row"><span class="mi-ic" style="background:${bg};color:${fg}">${ic(i)}</span><span class="cm-n">${esc(n)}</span>`
+        + (CAT_LOCKED.includes(n) ? '<span class="muted small">Dikunci</span>'
+          : `<button type="button" class="btn-ghost small" data-cat-ren="${esc(n)}">Ubah nama</button><button type="button" class="btn-danger small" data-cat-del="${esc(n)}">Hapus</button>`)
+        + '</div>';
+    }).join('');
+    box.innerHTML = sec('Pengeluaran', 'expense') + sec('Pemasukan', 'income')
+      + '<p class="muted small" style="margin:10px 0 0">Mengubah nama ikut mengubah semua transaksi, anggaran, dan aturan otomatis yang memakai kategori itu. Menghapus memindahkan transaksinya ke "Lainnya" (pengeluaran) atau "Pemasukan Lain".</p>';
+  }
+  if (!$('#dlg-catmgr').open) $('#dlg-catmgr').showModal();
+}
+
+function openCatRen(name) {
+  if (S.offline || !navigator.onLine) return toast('Butuh internet untuk mengubah kategori.');
+  const f = $('#form-catren'); f.reset();
+  f.old.value = name; f.name.value = name;
+  $('#catren-old').textContent = name;
+  $('#dlg-catmgr').close(); $('#dlg-catren').showModal();
+  setTimeout(() => { f.name.focus(); f.name.select(); }, 50);
+}
+
+async function saveCatRen(f) {
+  const old = f.old.value, nn = f.name.value.trim().replace(/\s+/g, ' ').slice(0, 30);
+  if (!nn) return toast('Isi nama barunya dulu');
+  if (nn === old) { $('#dlg-catren').close(); return openCatMgr(); }
+  const { error } = await sb.rpc('rename_category', { p_old: old, p_new: nn });
+  if (error) return toast(error.message);
+  $('#dlg-catren').close();
+  if (S.f && S.f.cat === old) S.f.cat = nn;
+  toast('Nama kategori diubah');
+  await refresh(); openCatMgr();
+}
+
+async function deleteCat(name) {
+  if (S.offline || !navigator.onLine) return toast('Butuh internet untuk menghapus kategori.');
+  const kind = ((S.cats || []).find((c) => c.name === name) || {}).kind;
+  const fb = kind === 'income' ? 'Pemasukan Lain' : 'Lainnya';
+  const n = S.txns.filter((t) => t.category === name).length;
+  $('#dlg-catmgr').close();
+  if (!(await askConfirm(`${n ? n + ' transaksi yang Anda lihat akan dipindah ke "' + fb + '". ' : ''}Anggaran kategori ini ikut dihapus. Tindakan ini berlaku untuk seluruh keluarga.`, 'Hapus kategori', `Hapus "${name}"?`))) return openCatMgr();
+  const { error } = await sb.rpc('delete_category', { p_name: name });
+  if (error) { toast(error.message); return openCatMgr(); }
+  if (S.f && S.f.cat === name) S.f.cat = '';
+  toast('Kategori dihapus');
+  await refresh(); openCatMgr();
+}
+
 // ================= Tabungan (Smart Savings) =================
 // Privasi dijaga di database (RLS). Di sini hanya tampilan: S.goals sudah berisi tujuan yang BOLEH dilihat pengguna ini.
 const goalsInScope = () => S.goals.filter((g) => !g.archived && (S.scope === 'mine'
@@ -1065,6 +1137,7 @@ function renderPengaturan() {
     <div class="card pad list">
       <button type="button" class="set-link" data-view="rekening"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Rekening &amp; Tabungan</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-view="anggaran"><span class="mi-ic ic-blue">${ic('pie')}</span><span class="sl-t"><b>Anggaran</b></span>${ic('chevR')}</button>
+      <button type="button" class="set-link" data-catmgr><span class="mi-ic ic-blue">${ic('tag')}</span><span class="sl-t"><b>Kelola kategori</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-view="tabungan"><span class="mi-ic ic-blue">${ic('heart')}</span><span class="sl-t"><b>Tabungan</b></span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="theme"><span class="mi-ic ic-blue">${ic('moon')}</span><span class="sl-t"><b>Tampilan</b></span><span class="sl-v">${{ auto: 'Otomatis', light: 'Terang', dark: 'Gelap' }[getMode()]}</span>${ic('chevR')}</button>
       <button type="button" class="set-link" data-pick="round"><span class="mi-ic ic-blue">${ic('wallet')}</span><span class="sl-t"><b>Pembulatan saldo</b></span><span class="sl-v">${{ 1: 'Tepat', 1000: 'Ribuan', 10000: 'Puluhan ribu', 100000: 'Ratusan ribu' }[getRound()]}</span>${ic('chevR')}</button>
@@ -1607,6 +1680,10 @@ document.addEventListener('click', async (e) => {
     $('#dlg-edit').close();
     return deleteTxns([id]);
   }
+  if (t.closest('[data-catmgr]')) return openCatMgr();
+  const cRen = t.closest('[data-cat-ren]'), cDel = t.closest('[data-cat-del]');
+  if (cRen) return openCatRen(cRen.dataset.catRen);
+  if (cDel) return deleteCat(cDel.dataset.catDel);
   if (t.closest('[data-goal-new]')) return openGoal();
   const ge = t.closest('[data-goal-edit]');
   if (ge) return openGoal(ge.dataset.goalEdit);
@@ -1731,6 +1808,7 @@ document.addEventListener('submit', async (e) => {
   else if (id === 'form-cat') await saveCat(f);
   else if (id === 'form-budget') await saveBudget(f);
   else if (id === 'form-goal') await saveGoal(f);
+  else if (id === 'form-catren') await saveCatRen(f);
 });
 
 document.addEventListener('change', (e) => {

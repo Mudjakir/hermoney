@@ -773,3 +773,14 @@ html[data-theme="dark"] .sv-rec{background:rgba(96,165,250,.10);border-color:rgb
 @media (max-width:340px){.m-logo{padding-left:3px}.m-logo .logo-word{height:34px}}
 .sidebar .logo{padding-left:14px}
 .sidebar .logo .logo-word{height:48px}
+
+/* ===== Kelola kategori ===== */
+.cm-list{display:flex;flex-direction:column;gap:2px;max-height:68vh;overflow:auto;padding-right:2px}
+.cm-h{font-size:12px;font-weight:700;color:var(--mut);margin:12px 0 4px;text-transform:uppercase;letter-spacing:.4px}
+.cm-h:first-child{margin-top:0}
+.cm-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(100,116,139,.14)}
+.cm-row .mi-ic{width:34px;height:34px;flex:none}
+.cm-row .mi-ic .ic{width:17px;height:17px}
+.cm-n{flex:1;min-width:0;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
+.cm-row .btn-ghost,.cm-row .btn-danger{height:34px;padding:0 12px;font-size:12.5px;flex:none}
+@media (max-width:420px){.cm-row{gap:8px}.cm-row .btn-ghost,.cm-row .btn-danger{padding:0 9px}}
