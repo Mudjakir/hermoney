@@ -1,5 +1,5 @@
 // Meowney service worker: mode offline + notifikasi push
-const VER = 'mw-v5';
+const VER = 'mw-v6';
 const CROSS = ['esm.sh', 'fonts.googleapis.com', 'fonts.gstatic.com'];   // pustaka dan font disimpan agar bisa offline
 
 self.addEventListener('install', () => self.skipWaiting());
