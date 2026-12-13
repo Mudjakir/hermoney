@@ -740,8 +740,17 @@ html[data-theme="dark"] .sv-rec{background:rgba(96,165,250,.10);border-color:rgb
 .sv-cand{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;border-radius:14px;background:rgba(245,158,11,.10);border:1px solid rgba(245,158,11,.28)}
 .sv-cand>div:first-child{flex:1 1 220px;min-width:0}
 .sv-btns{display:flex;gap:8px;flex:none}
-.sv-hist summary{cursor:pointer;color:var(--muted);font-size:13px}
-.sv-row{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:7px 0;border-top:1px solid rgba(100,116,139,.15);font-size:13px;flex-wrap:wrap}
+.sv-hist summary{cursor:pointer;color:var(--mut);font-size:13px}
+.sv-hist[open] summary{margin-bottom:6px}
+.sv-row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:10px 12px;margin-top:8px;border-radius:14px;background:rgba(100,116,139,.08);border:1px solid rgba(100,116,139,.14)}
+.sv-row.off{opacity:.72}
+.sv-l{display:flex;flex-direction:column;min-width:0}
+.sv-l b{font-size:14px}
+.sv-l small{color:var(--mut);font-size:12px}
+.sv-r{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.sv-r .amt{font-size:15px}
+.sv-a{grid-column:1/-1;display:flex;justify-content:flex-end;margin-top:4px}
+html[data-theme="dark"] .sv-row{background:rgba(148,163,184,.08);border-color:rgba(148,163,184,.16)}
 
 /* ===== Dialog Tabungan: muat satu layar tanpa scroll ===== */
 #dlg-goal{padding:18px 18px 16px;max-height:96vh;max-height:96dvh}
@@ -784,3 +793,21 @@ html[data-theme="dark"] .sv-rec{background:rgba(96,165,250,.10);border-color:rgb
 .cm-n{flex:1;min-width:0;font-weight:600;line-height:1.2;overflow-wrap:anywhere}
 .cm-row .btn-ghost,.cm-row .btn-danger{height:34px;padding:0 12px;font-size:12.5px;flex:none}
 @media (max-width:420px){.cm-row{gap:8px}.cm-row .btn-ghost,.cm-row .btn-danger{padding:0 9px}}
+
+/* ===== Kartu total bisa diketuk, rincian total, pengingat tunai ===== */
+button.tapc{font:inherit;color:inherit;text-align:left;cursor:pointer;appearance:none;-webkit-appearance:none;width:100%}
+button.mc.tapc{text-align:center}
+button.tapc:active{transform:scale(.985)}
+.bd-body{display:flex;flex-direction:column;gap:6px;max-height:72vh;max-height:72dvh;overflow:auto;padding-right:2px}
+.bd-h{display:flex;justify-content:space-between;gap:10px;margin-top:12px;padding-bottom:4px;border-bottom:1px solid rgba(100,116,139,.22);font-size:15px}
+.bd-row{display:grid;grid-template-columns:58px 1fr auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid rgba(100,116,139,.12);font-size:13.5px}
+.bd-d{color:var(--mut);font-size:12px}
+.bd-t{min-width:0;overflow-wrap:anywhere}
+.bd-t small{display:block;color:var(--mut);font-size:11.5px}
+.bd-n{margin-top:4px;line-height:1.45}
+.cash-box{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cash-box>div{padding:10px 12px;border-radius:14px;background:rgba(100,116,139,.09);border:1px solid rgba(100,116,139,.16)}
+.cash-box small{display:block;color:var(--mut);font-size:12px;margin-bottom:2px}
+.cash-box b{font-size:16px}
+#dlg-cash .row-btn{gap:10px;flex-wrap:wrap}
+#dlg-cash .row-btn button{flex:1 1 150px;height:44px}

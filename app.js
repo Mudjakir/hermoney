@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=3';
 import { PAYDAY, isSalary, progress, recommend, candidates, sharedMatches, validUrl, localDate } from './tabungan.js?v=1';
+import { cashOpen } from './tunai.js?v=1';
 
 if (/TEMPEL|GANTI/.test(SUPABASE_URL + SUPABASE_ANON_KEY)) {
   document.body.innerHTML =
@@ -12,8 +13,8 @@ if (/TEMPEL|GANTI/.test(SUPABASE_URL + SUPABASE_ANON_KEY)) {
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ================= Konstanta =================
-const CAT_OUT = ['Belanja Bulanan', 'Listrik & Air', 'Transportasi', 'Makan', 'Pulsa & Internet', 'Kesehatan', 'Pendidikan', 'Hiburan', 'Cicilan', 'Pinjaman ke Orang', 'Lainnya'];
-const CAT_IN = ['Gaji', 'Pinjaman Kembali', 'Pemasukan Lain'];
+const CAT_OUT = ['Makan', 'Belanja Bulanan', 'Transportasi', 'Listrik & Air', 'Pulsa & Internet', 'Hunian & Sewa', 'Kesehatan', 'Pendidikan', 'Hiburan', 'Pakaian', 'Asuransi', 'Liburan', 'Cicilan', 'Biaya Bank', 'Pinjaman ke Orang', 'Lainnya'];
+const CAT_IN = ['Gaji', 'Bonus & THR', 'Usaha', 'Hasil Investasi', 'Hadiah', 'Pinjaman Kembali', 'Pemasukan Lain'];
 const KIND = { bank: 'Bank', cash: 'Dompet Tunai', wallet: 'E-Wallet', savings: 'Tabungan' };
 const KIND_IC = { bank: 'bank', cash: 'cash', wallet: 'wallet', savings: 'heart' };
 const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -21,31 +22,71 @@ const PAGE = 10;
 
 // kategori: [ikon, warna teks/ikon, warna latar]
 const CAT = {
-  'Belanja Bulanan': ['cart', '#2563eb', '#e3edff'],
-  'Gaji': ['briefcase', '#16a34a', '#dcf5e4'],
-  'Pemasukan Lain': ['cash', '#16a34a', '#dcf5e4'],
-  'Transportasi': ['car', '#ea580c', '#ffe9dc'],
   'Makan': ['utensils', '#7c3aed', '#ece4ff'],
+  'Belanja Bulanan': ['cart', '#2563eb', '#e3edff'],
+  'Transportasi': ['car', '#ea580c', '#ffe9dc'],
   'Listrik & Air': ['bolt', '#ca8a04', '#fdf1cc'],
-  'Pulsa & Internet': ['phone', '#0891b2', '#d9f3f9'],
-  'Kesehatan': ['heart', '#db2777', '#fde1ee'],
+  'Pulsa & Internet': ['wifi', '#0891b2', '#d9f3f9'],
+  'Hunian & Sewa': ['home', '#0d9488', '#d5f5f0'],
+  'Kesehatan': ['pulse', '#e11d48', '#ffe0e7'],
   'Pendidikan': ['book', '#4f46e5', '#e3e4ff'],
   'Hiburan': ['film', '#c026d3', '#f8e0fb'],
+  'Pakaian': ['bag', '#db2777', '#fde1ee'],
+  'Asuransi': ['shield', '#0d9488', '#d5f5f0'],
+  'Liburan': ['plane', '#0891b2', '#d9f3f9'],
   'Cicilan': ['card', '#475569', '#e6ebf2'],
-  'Pinjaman ke Orang': ['users', '#0891b2', '#d9f3f9'],
-  'Pinjaman Kembali': ['users', '#16a34a', '#dcf5e4'],
+  'Biaya Bank': ['bank', '#475569', '#e6ebf2'],
+  'Pinjaman ke Orang': ['users', '#d97706', '#fdebd0'],
   'Lainnya': ['tag', '#475569', '#e6ebf2'],
+  'Gaji': ['briefcase', '#16a34a', '#dcf5e4'],
+  'Bonus & THR': ['gift', '#d97706', '#fdebd0'],
+  'Usaha': ['bag', '#16a34a', '#dcf5e4'],
+  'Hasil Investasi': ['trend', '#0d9488', '#d5f5f0'],
+  'Hadiah': ['gift', '#db2777', '#fde1ee'],
+  'Pinjaman Kembali': ['users', '#16a34a', '#dcf5e4'],
+  'Pemasukan Lain': ['cash', '#16a34a', '#dcf5e4'],
   'Tarik tunai': ['cash', '#475569', '#e6ebf2'],
+  'Transfer': ['swap', '#0891b2', '#d9f3f9'],
 };
+// ikon otomatis untuk kategori buatan sendiri (atau bawaan yang namanya diganti), dikenali dari katanya
+const CAT_WORDS = [
+  [/makan|minum|kuliner|resto|warung|jajan|snack|kopi|cafe|kafe/i, 'utensils', '#7c3aed'],
+  [/belanja|supermarket|pasar|dapur|sembako|groceries/i, 'cart', '#2563eb'],
+  [/kendaraan|motor|mobil|bensin|bbm|parkir|tol|servis|bengkel|transport|ojek|bus\b|kereta/i, 'car', '#ea580c'],
+  [/listrik|air|pln|pdam|gas|token/i, 'bolt', '#ca8a04'],
+  [/pulsa|internet|wifi|data|kuota|telepon|telkom/i, 'wifi', '#0891b2'],
+  [/rumah|hunian|sewa|kost|kos|kpr|kontrakan|perabot|furnitur/i, 'home', '#0d9488'],
+  [/sehat|dokter|obat|rumah sakit|klinik|apotek|vitamin|bpjs/i, 'pulse', '#e11d48'],
+  [/sekolah|kuliah|pendidikan|kursus|buku|les|spp/i, 'book', '#4f46e5'],
+  [/hibur|nonton|game|film|musik|langganan|netflix|spotify|hobi/i, 'film', '#c026d3'],
+  [/baju|pakaian|fashion|sepatu|tas|kosmetik/i, 'bag', '#db2777'],
+  [/body|bodycare|perawatan|salon|skincare|cukur|barber|spa/i, 'scissors', '#c026d3'],
+  [/asuransi/i, 'shield', '#0d9488'],
+  [/libur|wisata|travel|tiket|hotel|jalan-jalan|piknik/i, 'plane', '#0891b2'],
+  [/cicil|kredit|utang|hutang|pinjol|paylater/i, 'card', '#475569'],
+  [/bank|admin|biaya transfer|denda/i, 'bank', '#475569'],
+  [/sedekah|zakat|infak|donasi|amal|sosial|masjid|gereja|persembahan/i, 'heart', '#e11d48'],
+  [/hadiah|kado|bonus|thr|angpao|ulang tahun/i, 'gift', '#d97706'],
+  [/keluarga|anak|istri|suami|orang tua|ortu|bayi|popok|susu/i, 'family', '#2563eb'],
+  [/kebutuhan|rutin|harian/i, 'cart', '#7c3aed'],
+  [/hewan|kucing|anjing|pet|meong/i, 'paw', '#ea580c'],
+  [/invest|saham|reksa|emas|deposito|crypto|kripto|usaha|dagang|bisnis|untung/i, 'trend', '#0d9488'],
+  [/pajak|pbb|stnk|pph/i, 'percent', '#475569'],
+  [/gaji|upah|honor|salary/i, 'briefcase', '#16a34a'],
+];
 const CAT_DARK_FG = {
   '#2563eb': '#7fb0ff', '#16a34a': '#4ade80', '#ea580c': '#fb923c', '#7c3aed': '#a78bfa', '#ca8a04': '#facc15',
   '#0891b2': '#22d3ee', '#db2777': '#f472b6', '#4f46e5': '#818cf8', '#c026d3': '#e879f9', '#475569': '#a8b5cc',
+  '#e11d48': '#fb7185', '#0d9488': '#2dd4bf', '#d97706': '#fbbf24',
 };
 const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
 const isDark = () => document.documentElement.dataset.theme === 'dark';
-const CUSTOM_FG = ['#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#ca8a04', '#0891b2', '#db2777', '#4f46e5', '#c026d3'];
+const CUSTOM_FG = ['#2563eb', '#16a34a', '#ea580c', '#7c3aed', '#ca8a04', '#0891b2', '#db2777', '#4f46e5', '#c026d3', '#e11d48', '#0d9488'];
 const customCat = (c) => {
-  let h = 0; for (const ch of String(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const name = String(c);
+  const hit = CAT_WORDS.find(([re]) => new RegExp('\\b(?:' + re.source + ')', 'i').test(name));   // kata harus diawali di awal kata
+  if (hit) return [hit[1], hit[2], rgba(hit[2], 0.14)];
+  let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const fg = CUSTOM_FG[h % CUSTOM_FG.length];
   return ['tag', fg, rgba(fg, 0.14)];
 };
@@ -114,6 +155,20 @@ const P = {
   chevR: '<polyline points="9 18 15 12 9 6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  gift: '<polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5" rx="1"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  coffee: '<path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><path d="M6 1v3M10 1v3M14 1v3"/>',
+  scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
+  trend: '<polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>',
+  percent: '<line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
+  bag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+  pulse: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  family: '<circle cx="8" cy="7" r="3"/><circle cx="17" cy="9" r="2.2"/><path d="M2 20v-1.5A4.5 4.5 0 0 1 6.5 14h3a4.5 4.5 0 0 1 4.5 4.5V20"/><path d="M15 20v-1a3.5 3.5 0 0 1 3.5-3.5H19a3 3 0 0 1 3 3V20"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>',
+  wifi: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>',
+  swap: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  paw: '<circle cx="5.5" cy="10" r="1.8"/><circle cx="9.5" cy="5.5" r="1.8"/><circle cx="14.5" cy="5.5" r="1.8"/><circle cx="18.5" cy="10" r="1.8"/><path d="M12 11.5c-3 0-5.5 3-5.5 5.2 0 1.7 1.4 2.3 2.6 2.3 1 0 1.8-.5 2.9-.5s1.9.5 2.9.5c1.2 0 2.6-.6 2.6-2.3 0-2.2-2.5-5.2-5.5-5.2z"/>',
 };
 const ic = (n, c = '') =>
   `<svg class="ic ${c}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
@@ -264,12 +319,17 @@ function lastMonths(n) {
 function txView(t) {
   const pend = t.status === 'pending';
   const wallet = t.type === 'withdrawal' && !!t.to_account_id;
+  const xfer = t.type === 'transfer';
   const isIn = t.type === 'income';
-  const cat = pend || wallet ? 'Tarik tunai' : (t.category || 'Lainnya');
+  const cat = pend || wallet ? 'Tarik tunai' : xfer ? 'Transfer' : (t.category || 'Lainnya');
   const title = pend ? 'Tarik tunai (belum dicatat)' : wallet ? 'Tarik tunai ke dompet' : (t.description || '(tanpa keterangan)');
-  const cls = pend ? 'amber' : isIn ? 'green' : wallet ? 'blue' : 'red';
-  const sign = pend || wallet ? '' : isIn ? '+ ' : '- ';
-  return { pend, wallet, isIn, cat, title, cls, amount: sign + rp(t.amount) };
+  // transfer antar rekening bukan pemasukan/pengeluaran: tampil netral; bila daftar disaring per rekening, tampil + (masuk) atau - (keluar)
+  const fa = S.f && S.f.acc;
+  const into = xfer && fa && t.to_account_id === fa, outof = xfer && fa && t.account_id === fa;
+  const cls = pend ? 'amber' : into ? 'green' : outof ? 'red' : isIn ? 'green' : wallet || xfer ? 'blue' : 'red';
+  const sign = pend || wallet ? '' : into ? '+ ' : outof ? '- ' : xfer ? '' : isIn ? '+ ' : '- ';
+  const route = (xfer || wallet) && t.to_account_id ? `${accName(t.account_id)} → ${accName(t.to_account_id)}` : '';
+  return { pend, wallet, xfer, isIn, cat, title, cls, route, amount: sign + rp(t.amount) };
 }
 const labelChip = (t, v) => t._queued
   ? '<span class="chip pend">Menunggu sinkron</span>'
@@ -386,7 +446,13 @@ async function refresh() {
   saveSnap();
   applyQueued();
   render();
+  if (location.hash === '#tunai') openTunaiFromLink();
 }
+function openTunaiFromLink() {   // dari ketukan notifikasi pengingat tarik tunai
+  try { history.replaceState(history.state, '', location.pathname + location.search); } catch {}
+  openCash();
+}
+window.addEventListener('hashchange', () => { if (location.hash === '#tunai' && S.accounts.length) openTunaiFromLink(); });
 
 async function learnRule(desc, category) {
   const kw = desc.toLowerCase().trim();
@@ -470,8 +536,8 @@ function summary() {
   const label = S.scope === 'mine' ? 'Saldo Pribadi Saya' : 'Saldo Total Keluarga';
   return `<div class="sum">
     <div class="sum-d">
-      <div class="card sc"><span class="circ in-c">${ic('arrowDown')}</span><div><small>Total Pemasukan</small><b>${rp(st.income)}</b></div></div>
-      <div class="card sc"><span class="circ out-c">${ic('arrowUp')}</span><div><small>Total Pengeluaran</small><b>${rp(st.expense)}</b></div></div>
+      <button type="button" class="card sc tapc" data-breakdown><span class="circ in-c">${ic('arrowDown')}</span><div><small>Total Pemasukan</small><b>${rp(st.income)}</b></div></button>
+      <button type="button" class="card sc tapc" data-breakdown><span class="circ out-c">${ic('arrowUp')}</span><div><small>Total Pengeluaran</small><b>${rp(st.expense)}</b></div></button>
       <div class="card sc hero-c"><span class="circ white-c">${ic('home')}</span><div><small>${label}</small><b class="blue">${bmoney(total)}</b></div></div>
     </div>
     <div class="sum-m">
@@ -481,8 +547,8 @@ function summary() {
         <span class="hero-ic">${ic('home')}</span>
       </div>
       <div class="mini">
-        <div class="card mc"><span class="circ-s in-c">${ic('arrowDown')}</span><small>Total Pemasukan</small><b>${rp(st.income)}</b></div>
-        <div class="card mc"><span class="circ-s out-c">${ic('arrowUp')}</span><small>Total Pengeluaran</small><b>${rp(st.expense)}</b></div>
+        <button type="button" class="card mc tapc" data-breakdown><span class="circ-s in-c">${ic('arrowDown')}</span><small>Total Pemasukan</small><b>${rp(st.income)}</b></button>
+        <button type="button" class="card mc tapc" data-breakdown><span class="circ-s out-c">${ic('arrowUp')}</span><small>Total Pengeluaran</small><b>${rp(st.expense)}</b></button>
       </div>
     </div>
   </div>`;
@@ -506,8 +572,13 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 
 function smartTips() {
   const out = [];
+  // pengingat tarik tunai: tampil di mana pun, sampai pengeluaran tunai dicatat atau ditandai selesai
+  cashOpen(S.txns, myId(), Date.now()).forEach(({ w, left }) => out.push({
+    id: 'cash-' + w.id, tone: 'warn', icon: 'cash', cash: w.id,
+    t: `Uang tunai ${rp(left)} dipakai buat apa?`,
+    d: `Dari tarik tunai ${fmtDate(w.txn_date)} sebesar ${rp(w.amount)}. Ketuk untuk mencatat pengeluarannya.` }));
   const cur = nowKey();
-  if (S.month !== cur) return out;                       // hanya untuk bulan berjalan
+  if (S.month !== cur) return out.filter((x) => x.cash);   // selain pengingat tunai, hanya untuk bulan berjalan
   const day = today();
   const [y, m] = cur.split('-').map(Number);
   const dim = new Date(y, m, 0).getDate();
@@ -576,7 +647,7 @@ function tipsCard() {
   const dayNo = Math.floor((Date.now() + 8 * 3600e3) / 864e5);
   const edu = TIPS_EDU[dayNo % TIPS_EDU.length];
   const rows = tips.map((x) => `<div class="tip ${x.tone}"><span class="tip-ic">${ic(x.icon)}</span>
-    <button type="button" class="tip-b" ${x.view ? `data-view="${x.view}"` : ''}><b>${esc(x.t)}</b><small>${esc(x.d)}</small></button>
+    <button type="button" class="tip-b" ${x.cash ? `data-cash="${x.cash}"` : x.view ? `data-view="${x.view}"` : ''}><b>${esc(x.t)}</b><small>${esc(x.d)}</small></button>
     <button type="button" class="tip-x" data-tipx="${esc(x.id)}" aria-label="Sembunyikan">✕</button></div>`).join('');
   return `<div class="card pad tips"><div class="card-h"><h3>Pengingat &amp; tips</h3></div>${rows}
     <div class="tip edu"><span class="tip-ic">${ic('heart')}</span><div class="tip-b"><b>Tips hari ini</b><small>${esc(edu)}</small></div></div></div>`;
@@ -593,7 +664,7 @@ function miItem(t) {
     : rev ? `<button class="pill rv-btn" data-review="${t.id}">Kategorikan</button>` : labelChip(t, v);
   return `<div class="mi${own ? ' tap' : ''}"${own ? ` data-row="${t.id}"` : ''}>
     <span class="mi-ic" style="background:${bg};color:${fg}">${ic(i)}</span>
-    <div class="mi-b"><small>${fmtDate(t.txn_date)}${other}</small><b>${esc(v.title)}</b></div>
+    <div class="mi-b"><small>${fmtDate(t.txn_date)}${other}${v.route ? ' · ' + esc(v.route) : ''}</small><b>${esc(v.title)}</b></div>
     <div class="mi-r"><span class="amt ${v.cls}">${v.amount}</span><span class="mi-r2">${act}</span></div>
     ${own ? `<div class="mi-act"><button type="button" class="btn-ghost sm" data-edit="${t.id}">${ic('pencil')}Ubah</button><button type="button" class="btn-danger sm" data-delrow="${t.id}">${ic('close')}Hapus</button></div>` : ''}
   </div>`;
@@ -763,7 +834,7 @@ function updateTxnArea() {
       <td>${fmtDate(t.txn_date)}</td>
       <td class="ttl"><b>${esc(v.title)}</b>${other}</td>
       <td>${catChip(v.cat)}</td>
-      <td><span class="acc-c">${ic(acc ? KIND_IC[acc.kind] : 'bank')}${esc(accName(t.account_id))}</span></td>
+      <td><span class="acc-c">${ic(acc ? KIND_IC[acc.kind] : 'bank')}${esc(v.route || accName(t.account_id))}</span></td>
       <td class="r"><span class="amt ${v.cls}">${v.amount}</span></td>
       <td>${labelChip(t, v)}</td>
       <td class="act">${v.pend ? `<button class="pill" data-classify="${t.id}">Catat</button>` : (needsRv(t) && mine) ? `<button class="pill rv-btn" data-review="${t.id}">Kategorikan</button>`
@@ -867,7 +938,7 @@ function openCatMgr() {
     box.innerHTML = `<div class="notice"><b>Perlu satu langkah tambahan (hanya sekali).</b><br>Buka Supabase &gt; SQL Editor, tempel isi file <b>update-kategori-kelola.sql</b>, lalu klik Run. Setelah itu muat ulang aplikasi.</div>`;
   } else {
     const sec = (title, type) => `<div class="cm-h">${title}</div>` + catList(type).map((n) => {
-      const [i, fg, bg] = CAT[n] || customCat(n);
+      const [i, fg, bg] = catStyle(n);
       return `<div class="cm-row"><span class="mi-ic" style="background:${bg};color:${fg}">${ic(i)}</span><span class="cm-n">${esc(n)}</span>`
         + (CAT_LOCKED.includes(n) ? '<span class="muted small">Dikunci</span>'
           : `<button type="button" class="btn-ghost small" data-cat-ren="${esc(n)}">Ubah nama</button><button type="button" class="btn-danger small" data-cat-del="${esc(n)}">Hapus</button>`)
@@ -975,10 +1046,14 @@ function renderTabungan() {
         ${cands.slice(0, 5).map((c) => svCandHtml(c, g, sharedMatches(allActive, c.txn.id, S.sentries, S.txns, myId(), t0).length)).join('')}
         ${cands.length > 5 ? `<small class="muted">Dan ${cands.length - 5} transaksi lain menunggu ditinjau.</small>` : ''}
         <details class="sv-hist"><summary>Riwayat (${hist.length})</summary>
-          ${hist.length ? hist.map((e) => `<div class="sv-row"><span>${fmtDate(e.txn_date)} · ${e.kind === 'deposit' ? 'Setoran' : 'Penarikan'} ${money(e.amount)}
-              <span class="chip ${e.status === 'confirmed' ? 'fam' : 'pri'}">${{ confirmed: 'Dicatat', rejected: 'Bukan tabungan', voided: 'Dibatalkan' }[e.status]}</span>
-              ${e.owner_id !== myId() ? `<span class="muted small"> oleh ${esc(memberName(e.owner_id))}</span>` : ''}</span>
-              ${e.status === 'confirmed' && e.owner_id === myId() ? `<button type="button" class="btn-ghost small" data-sv-void="${e.id}">Batalkan</button>` : ''}</div>`).join('')
+          ${hist.length ? hist.map((e) => {
+              const ok = e.status === 'confirmed', dep = e.kind === 'deposit';
+              return `<div class="sv-row ${ok ? '' : 'off'}">
+              <div class="sv-l"><b>${dep ? 'Setoran' : 'Penarikan'}</b>
+                <small>${fmtDate(e.txn_date)}${e.owner_id !== myId() ? ' · oleh ' + esc(memberName(e.owner_id)) : ''}</small></div>
+              <div class="sv-r"><span class="amt ${ok ? (dep ? 'green' : 'red') : 'muted'}">${dep ? '+' : '−'} ${rp(e.amount)}</span>
+                <span class="chip ${ok ? 'fam' : 'pri'}">${{ confirmed: 'Dicatat', rejected: 'Bukan tabungan', voided: 'Dibatalkan' }[e.status]}</span></div>
+              ${ok && e.owner_id === myId() ? `<div class="sv-a"><button type="button" class="btn-ghost sm" data-sv-void="${e.id}">Batalkan</button></div>` : ''}</div>`; }).join('')
             : '<small class="muted">Belum ada catatan.</small>'}
         </details>
       </div>`;
@@ -1288,6 +1363,69 @@ async function saveWithdraw(f) {
   await refresh();
 }
 
+// ================= Rincian total (dari mana angka ini) =================
+function openBreakdown() {
+  const ym = S.month, fam = S.scope !== 'mine';
+  const list = scoped().filter((t) => t.txn_date.startsWith(ym) && t.status === 'ok');
+  const inc = list.filter((t) => t.type === 'income');
+  const exp = list.filter(isSpend);
+  const moved = list.filter((t) => t.type === 'transfer' || (t.type === 'withdrawal' && t.to_account_id));
+  const row = (t) => `<div class="bd-row"><span class="bd-d">${fmtDate(t.txn_date)}</span><span class="bd-t">${esc(txView(t).title)}${t.category && t.type !== 'transfer' && t.type !== 'withdrawal' ? `<small>${esc(t.category)}</small>` : ''}</span><span class="amt">${rp(t.amount)}</span></div>`;
+  const sec = (title, arr, note, total) => `<div class="bd-h"><b>${title}</b>${total === false ? '' : `<b>${rp(sumOf(arr))}</b>`}</div>`
+    + (arr.length ? arr.slice(0, 40).map(row).join('') + (arr.length > 40 ? `<small class="muted">Dan ${arr.length - 40} lainnya.</small>` : '')
+      : `<small class="muted">Tidak ada.</small>`) + (note ? `<small class="muted bd-n">${note}</small>` : '');
+  $('#bd-body').innerHTML = `<p class="muted small" style="margin:0">Bulan ${BULAN[+ym.slice(5) - 1]} ${ym.slice(0, 4)} · tab <b>${fam ? 'Keluarga' : 'Pribadi'}</b>:
+      ${fam ? 'hanya transaksi yang dibagikan ke keluarga.' : 'semua transaksi milik Anda, termasuk yang pribadi.'}</p>`
+    + sec('Total Pemasukan', inc) + sec('Total Pengeluaran', exp)
+    + sec('Tidak dihitung (hanya pindah uang)', moved, 'Transfer antar rekening dan tarik tunai ke dompet hanya memindahkan uang, jadi tidak menambah pemasukan maupun pengeluaran. Saldo rekening tetap ikut berubah.', false);
+  $('#dlg-breakdown').showModal();
+}
+
+// ================= Pengingat tarik tunai =================
+function openCash() {
+  const list = cashOpen(S.txns, myId(), Date.now());
+  if (!list.length) { if ($('#dlg-cash').open) $('#dlg-cash').close(); return toast('Semua tarik tunai sudah tercatat'); }
+  const { w, used, left } = list[0];
+  $('#cash-body').innerHTML = `<p style="margin:0">Tarik tunai <b>${rp(w.amount)}</b> pada ${fmtDate(w.txn_date)}.</p>
+    <div class="cash-box"><div><small>Sudah tercatat dipakai</small><b>${rp(used)}</b></div><div><small>Belum tercatat</small><b class="amber">${rp(left)}</b></div></div>
+    <p class="muted small" style="margin:0">Catat pengeluaran dari Dompet Tunai supaya saldo tunai tetap pas. Pengeluaran yang dicatat tidak dihitung dua kali.</p>
+    ${list.length > 1 ? `<small class="muted">Ada ${list.length - 1} tarik tunai lain yang juga menunggu.</small>` : ''}`;
+  $('#cash-use').dataset.cash = w.id;
+  $('#cash-skip').dataset.cashSkip = w.id;
+  if (!$('#dlg-cash').open) $('#dlg-cash').showModal();
+}
+function cashUse(id) {
+  const w = S.txns.find((x) => x.id === id);
+  if (!w) return;
+  $('#dlg-cash').close();
+  openAdd();
+  const f = $('#form-add');
+  if ([...f.account.options].some((o) => o.value === w.to_account_id)) { f.account.value = w.to_account_id; syncShare(); }
+  f.amount.focus();
+}
+async function cashSkip(id) {
+  if (!('cash_done' in (S.txns.find((x) => x.id === id) || {}))) return toast('Jalankan update-des12.sql di Supabase dulu.');
+  const { error } = await sb.from('transactions').update({ cash_done: true }).eq('id', id);
+  if (error) return toast(error.message);
+  toast('Baik, tidak diingatkan lagi untuk tarik tunai ini');
+  await refresh();
+  if (cashOpen(S.txns, myId(), Date.now()).length) openCash(); else $('#dlg-cash').close();
+}
+
+// ================= Revisi nominal (terbatas: 24 jam, maksimal 2 kali) =================
+const AMOUNT_EDIT_H = 24, AMOUNT_EDIT_MAX = 2;
+function amountEditInfo(t) {
+  if (!('amount_edits' in t)) return { can: false, why: '' };    // SQL pembaruan belum dijalankan: aturan batas belum aktif di database
+  if (t.source !== 'manual') return { can: false, why: 'Nominal transaksi dari email mengikuti catatan bank, jadi tidak bisa diubah.' };
+  if (t.status !== 'ok') return { can: false, why: '' };
+  const age = Date.now() - Date.parse(t.created_at || 0);
+  if (age > AMOUNT_EDIT_H * 3600e3) return { can: false, why: 'Nominal hanya bisa diubah dalam 24 jam setelah dicatat. Jika memang salah, hapus lalu catat ulang.' };
+  const left = AMOUNT_EDIT_MAX - (t.amount_edits || 0);
+  if (left <= 0) return { can: false, why: 'Nominal sudah diubah 2 kali, tidak bisa diubah lagi. Jika perlu, hapus lalu catat ulang.' };
+  const hrs = Math.max(0, Math.ceil((AMOUNT_EDIT_H * 3600e3 - age) / 3600e3));
+  return { can: true, left, hrs };
+}
+
 function openEdit(id) {
   const t = S.txns.find((x) => x.id === id);
   if (!t || t.owner_id !== myId()) return;
@@ -1302,6 +1440,13 @@ function openEdit(id) {
   f.visibility.value = t.visibility;
   f.visibility.disabled = !!(acc && isFamilyAcc(acc));
   $('#edit-info').textContent = `${rp(t.amount)} · ${accName(t.account_id)}`;
+  const ae = amountEditInfo(t);
+  $('#edit-amt-wrap').classList.toggle('hidden', !ae.can);
+  f.amount.value = ae.can ? fmtNum(t.amount) : '';
+  f.amount.required = ae.can;
+  $('#edit-amt-note').textContent = ae.can ? `Bisa diubah ${ae.left} kali lagi, dalam ${ae.hrs} jam ke depan.` : '';
+  $('#edit-amt-why').textContent = ae.can ? '' : ae.why;
+  $('#edit-amt-why').classList.toggle('hidden', ae.can || !ae.why);
   $('#dlg-edit h3').textContent = needsRv(t) ? 'Kategorikan transaksi' : 'Ubah Transaksi';
   $('#dlg-edit').showModal();
 }
@@ -1313,6 +1458,16 @@ async function saveEdit(f) {
   const desc = f.desc.value.trim() || t.description;
   const upd = { description: desc, visibility: f.visibility.disabled ? 'shared' : f.visibility.value, needs_review: false };
   if (f.date.value) upd.txn_date = f.date.value;
+  const ae = amountEditInfo(t);
+  if (ae.can) {
+    const na = num(f.amount.value);
+    if (na < 1) return toast('Isi nominalnya dulu');
+    if (na !== Number(t.amount)) {
+      const ok = await askConfirm(`Nominal diubah dari ${rp(t.amount)} menjadi ${rp(na)}. Setelah ini sisa kesempatan ubah nominal: ${ae.left - 1} kali.`, 'Ubah nominal', 'Ubah nominal?');
+      if (!ok) return;
+      upd.amount = na;
+    }
+  }
   if (!v.wallet) {
     upd.category = f.category.value;
     if (upd.category !== t.category) await learnRule(desc, upd.category);
@@ -1720,10 +1875,15 @@ document.addEventListener('click', async (e) => {
   }
   const cls = t.closest('[data-close]');
   if (cls) return cls.closest('dialog').close();
+  if (t.closest('[data-breakdown]')) return openBreakdown();
+  const cu = t.closest('#cash-use'); if (cu) return cashUse(cu.dataset.cash);
+  const cs = t.closest('[data-cash-skip]'); if (cs) return cashSkip(cs.dataset.cashSkip);
+  const cashT = t.closest('[data-cash]'); if (cashT) return openCash();
   if (t.closest('#btn-bell')) {
     const p = S.txns.find((x) => x.status === 'pending' && x.owner_id === myId());
     const r = S.txns.find((x) => needsRv(x) && x.owner_id === myId());
     if (p) return openWithdraw(p.id);
+    if (cashOpen(S.txns, myId(), Date.now()).length) return openCash();
     return r ? openEdit(r.id) : toast('Tidak ada pengingat baru');
   }
   if (t.closest('[data-share-invite]')) return shareInvite();
